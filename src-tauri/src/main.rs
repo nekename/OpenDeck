@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod animations;
 mod application_watcher;
 mod device_sleep;
 mod elgato;
@@ -79,6 +80,8 @@ async fn main() {
 			frontend::get_application_profiles,
 			frontend::set_application_profiles,
 			frontend::get_fonts,
+			frontend::images::decode_animated_image,
+			frontend::images::update_animated_image,
 			frontend::instances::create_instance,
 			frontend::instances::move_instance,
 			frontend::instances::remove_instance,

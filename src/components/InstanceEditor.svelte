@@ -33,12 +33,17 @@
 
 		const file = event.dataTransfer?.files?.[0];
 		if (!file || !file.type.startsWith("image/")) return;
+		setImageFromFile(file);
+	}
+
+	function setImageFromFile(file: File) {
 		const reader = new FileReader();
 
 		reader.onload = async () => {
 			let result = reader.result?.toString();
 			if (result) {
-				let resized = await resizeImage(result);
+				// Animated GIFs are kept as they are, since resizing them would discard all but their first frame.
+				let resized = file.type == "image/gif" ? undefined : await resizeImage(result);
 				if (resized) instance.states[state].image_override = resized;
 				else instance.states[state].image_override = result;
 			}
@@ -188,18 +193,7 @@
 			accept="image/*"
 			on:change={async () => {
 				if (!fileInput.files || fileInput.files.length == 0) return;
-				const reader = new FileReader();
-
-				reader.onload = async () => {
-					let result = reader.result?.toString();
-					if (result) {
-						let resized = await resizeImage(result);
-						if (resized) instance.states[state].image_override = resized;
-						else instance.states[state].image_override = result;
-					}
-				};
-
-				reader.readAsDataURL(fileInput.files[0]);
+				setImageFromFile(fileInput.files[0]);
 			}}
 		/>
 

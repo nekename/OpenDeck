@@ -92,6 +92,38 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>)
 	Ok(())
 }
 
+/// Convert images for a key to the device's native format ahead of time, so that they can be written repeatedly without being re-encoded.
+/// Returns `None` if the slot is not a key on a directly supported device.
+pub async fn prepare_key_images(context: &crate::shared::Context, images: &[String]) -> Option<Result<Vec<Vec<u8>>, anyhow::Error>> {
+	let kind = ELGATO_DEVICES.read().await.get(&context.device)?.kind();
+	if !kind.is_visual() || context.controller != "Keypad" || context.position >= kind.key_count() {
+		return None;
+	}
+
+	let images = images.to_vec();
+	let prepared = tokio::task::spawn_blocking(move || {
+		images
+			.iter()
+			.map(|image| -> Result<Vec<u8>, anyhow::Error> {
+				let data = image.split_once(',').ok_or_else(|| anyhow::anyhow!("Invalid data URL"))?.1;
+				let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+				Ok(elgato_streamdeck::images::convert_image(kind, image::load_from_memory(&bytes)?)?)
+			})
+			.collect::<Result<Vec<_>, anyhow::Error>>()
+	})
+	.await;
+	Some(prepared.map_err(anyhow::Error::from).and_then(|prepared| prepared))
+}
+
+/// Write an image already in the device's native format to a key, returning `false` if the device is not connected.
+pub async fn write_key_image(id: &str, position: u8, data: &[u8]) -> Result<bool, anyhow::Error> {
+	let devices = ELGATO_DEVICES.read().await;
+	let Some(device) = devices.get(id) else { return Ok(false) };
+	device.write_image(position, data).await?;
+	device.flush().await?;
+	Ok(true)
+}
+
 /// Clear all touchpoint LEDs on a device by setting them to black.
 async fn clear_all_touchpoints(device: &AsyncStreamDeck) {
 	for i in 0..device.kind().touchpoint_count() {
