@@ -53,6 +53,18 @@
 	</branding>
 
 	<releases>
+		<release version="2.14.3" date="2026-11-28">
+			<url type="details">https://github.com/nekename/OpenDeck/releases/tag/v2.14.3</url>
+			<description>
+				<ul>
+					<li>perf: reduce active window polling interval to 1s</li>
+					<li>fix: prevent profile-switching race from leaving the device blank</li>
+					<li>chore: update openssl and openssl-sys crates for support for building against OpenSSL v4</li>
+					<li>fix: validate plugin IDs before performing global settings filesystem operations</li>
+					<li>fix: ensure extraction of files from plugin archives is contained to the target plugin directory</li>
+				</ul>
+			</description>
+		</release>
 		<release version="2.14.2" date="2026-10-20">
 			<url type="details">https://github.com/nekename/OpenDeck/releases/tag/v2.14.2</url>
 			<description>
