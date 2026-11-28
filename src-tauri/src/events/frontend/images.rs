@@ -2,6 +2,7 @@ use super::Error;
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use base64::Engine as _;
 use image::{AnimationDecoder, DynamicImage, ImageFormat, RgbaImage, codecs::gif::GifDecoder, imageops::FilterType};
@@ -16,12 +17,28 @@ const MAX_FRAMES: usize = 300;
 const MIN_FRAME_DELAY_MS: u32 = 20;
 const DEFAULT_FRAME_DELAY_MS: u32 = 100;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AnimationFrame {
 	/// Data URL of the frame.
-	image: String,
+	pub image: String,
 	/// How long the frame should be displayed for, in milliseconds.
-	delay: u32,
+	pub delay: u32,
+}
+
+/// The frames of an animation, or `None` if an image is not animated.
+type DecodedFrames = Option<Arc<Vec<AnimationFrame>>>;
+
+/// Recently decoded animations, most recently used last, so that images shown on several slots or redrawn often are only decoded once.
+static DECODED: LazyLock<Mutex<Vec<(String, DecodedFrames)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+const MAX_DECODED: usize = 16;
+
+/// Whether an image source may be a GIF, judging only by its MIME type or file extension.
+pub fn may_be_gif(source: &str) -> bool {
+	let source = source.trim();
+	match source.strip_prefix("data:") {
+		Some(rest) => rest.split([';', ',']).next().is_some_and(|mime| mime.eq_ignore_ascii_case("image/gif")),
+		None => Path::new(source).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("gif")),
+	}
 }
 
 /// Read the bytes of an image source if it may be an animated GIF.
@@ -104,20 +121,53 @@ fn decode_gif_frames(bytes: Vec<u8>) -> Result<Option<Vec<AnimationFrame>>, anyh
 	Ok(Some(frames))
 }
 
+/// Decode the frames of an animated image, or return `None` if it is not animated.
+/// `source` is an image as stored in an action state: either a data URL or a path to a file.
+pub async fn decoded_frames(source: &str) -> Result<DecodedFrames, anyhow::Error> {
+	{
+		let mut decoded = DECODED.lock().unwrap();
+		if let Some(index) = decoded.iter().position(|(cached, _)| cached == source) {
+			let entry = decoded.remove(index);
+			let frames = entry.1.clone();
+			decoded.push(entry);
+			return Ok(frames);
+		}
+	}
+
+	let frames = match read_gif_source(source).await? {
+		Some(bytes) => tokio::task::spawn_blocking(move || decode_gif_frames(bytes)).await??.map(Arc::new),
+		None => None,
+	};
+
+	let mut decoded = DECODED.lock().unwrap();
+	decoded.retain(|(cached, _)| cached != source);
+	decoded.push((source.to_owned(), frames.clone()));
+	if decoded.len() > MAX_DECODED {
+		decoded.remove(0);
+	}
+	Ok(frames)
+}
+
 /// Decode the frames of an animated image so that the frontend can render each one onto a key.
 /// `source` is an image as stored in an action state: either a data URL or a path to a file.
 /// Returns `None` if the image is not animated.
 #[command]
 pub async fn decode_animated_image(source: String) -> Result<Option<Vec<AnimationFrame>>, Error> {
-	let Some(bytes) = read_gif_source(&source).await? else { return Ok(None) };
-	let frames = tokio::task::spawn_blocking(move || decode_gif_frames(bytes)).await.map_err(anyhow::Error::from)??;
-	Ok(frames)
+	Ok(decoded_frames(&source).await?.map(|frames| frames.as_ref().clone()))
 }
 
 /// Play an animation in a slot. `frames` are fully rendered images of the slot, as would be passed to `update_image`.
 #[command]
 pub async fn update_animated_image(context: crate::shared::Context, frames: Vec<AnimationFrame>) {
 	if Some(&context.profile) != crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&context.device).ok().as_ref() {
+		return;
+	}
+
+	// Encoders are rendered from their layout rather than from these frames, and are animated when their image is updated.
+	if context.controller == "Encoder" {
+		if let Err(error) = crate::events::outbound::devices::update_image(context, frames.into_iter().next().map(|frame| frame.image)).await {
+			log::warn!("Failed to update device image: {}", error);
+		}
 		return;
 	}
 

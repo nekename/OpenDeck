@@ -49,9 +49,42 @@ struct SetImageEvent {
 }
 
 /// Show a static image in a slot, stopping any animation playing there.
+/// Encoders are rendered from their layout, so they are animated here if the icon in their layout is animated.
 pub async fn update_image(context: crate::shared::Context, image: Option<String>) -> Result<(), anyhow::Error> {
+	if context.controller == "Encoder" && image.is_some() {
+		match crate::animations::play_encoder(&context).await {
+			Ok(true) => return Ok(()),
+			Ok(false) => {}
+			Err(error) => log::warn!("Failed to play animated encoder image: {error}"),
+		}
+	}
 	crate::animations::stop(&context);
 	write_image(context, image).await
+}
+
+/// Write an encoder image that has already been rendered from its layout, without affecting animation playback.
+pub async fn write_encoder_image(context: &crate::shared::Context, image: image::DynamicImage) -> Result<bool, anyhow::Error> {
+	if let Some(plugin) = DEVICE_NAMESPACES.read().await.get(&context.device[..2]) {
+		let mut buf = Vec::new();
+		image.to_rgb8().write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)?;
+		let encoded = base64::engine::general_purpose::STANDARD.encode(&buf);
+		send_to_plugin(
+			plugin,
+			&SetImageEvent {
+				event: "setImage",
+				device: context.device.clone(),
+				controller: Some(context.controller.clone()),
+				position: Some(context.position),
+				image: Some(format!("data:image/jpeg;base64,{encoded}")),
+			},
+		)
+		.await?;
+		Ok(true)
+	} else if context.device.starts_with("sd-") {
+		crate::elgato::write_encoder_image(&context.device, context.position, image).await
+	} else {
+		Ok(false)
+	}
 }
 
 /// Write an image to a slot without affecting animation playback.

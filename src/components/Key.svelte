@@ -255,7 +255,8 @@
 
 		// Delayed in the same way as static images are, so that the backend receives updates in the order they were made.
 		if (active && context) {
-			const frames = rendered.map(({ image, delay }) => ({ image, delay }));
+			// Encoders are animated by the backend from their layout, so only the first frame is needed for them, as a fallback.
+			const frames = (context.controller == "Encoder" ? rendered.slice(0, 1) : rendered).map(({ image, delay }) => ({ image, delay }));
 			setTimeout(async () => await invoke("update_animated_image", { context, frames }), 10);
 		}
 
