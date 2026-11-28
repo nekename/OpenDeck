@@ -153,7 +153,7 @@ pub async fn restore_config_directory(app: AppHandle) -> Result<(), Error> {
 	let _ = std::fs::remove_dir_all(&temp_dir);
 	let _ = std::fs::remove_dir_all(&backup_dir);
 
-	crate::zip_extract::extract(File::open(path)?, &temp_dir).map_err(anyhow::Error::from)?;
+	crate::zip_extract::extract(File::open(path)?, &temp_dir, None).map_err(anyhow::Error::from)?;
 	#[cfg(windows)]
 	crate::plugins::deactivate_plugins().await;
 	std::fs::rename(&config_dir, &backup_dir)?;
