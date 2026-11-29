@@ -28,7 +28,7 @@ pub fn init_application_watcher() {
 		let mut previous = String::new();
 		let app_handle = crate::APP_HANDLE.get().unwrap();
 		loop {
-			let app_name = if let Ok(win) = get_active_window() {
+			let app_name = if let Ok(Ok(win)) = tokio::task::spawn_blocking(get_active_window).await {
 				let mut applications = APPLICATIONS.write().await;
 				if !applications.contains(&win.app_name) && !win.app_name.to_lowercase().starts_with(&crate::shared::PRODUCT_NAME.to_lowercase()) && !win.app_name.trim().is_empty() {
 					applications.push(win.app_name.clone());
