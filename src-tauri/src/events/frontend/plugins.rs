@@ -106,7 +106,7 @@ pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<St
 	let _ = fs::rename(&actual, &temp).await;
 
 	let tx = (*app.state::<mpsc::Sender<SpawnRequest>>()).clone();
-	if let Err(error) = crate::zip_extract::extract(std::io::Cursor::new(bytes), &config_dir.join("plugins")) {
+	if let Err(error) = crate::zip_extract::extract(std::io::Cursor::new(bytes), &config_dir.join("plugins"), Some(&id)) {
 		log::error!("Failed to unzip file: {}", error);
 		let _ = fs::rename(&temp, &actual).await;
 		let _ = initialise_plugin(actual, tx).await;

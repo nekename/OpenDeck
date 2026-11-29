@@ -5,7 +5,7 @@ use tauri::Manager;
 use tokio::sync::mpsc;
 
 /// Interval while profiles are configured, so switching stays responsive.
-const ACTIVE_INTERVAL: Duration = Duration::from_millis(250);
+const ACTIVE_INTERVAL: Duration = Duration::from_secs(1);
 /// Interval while only the UI needs the list of running applications.
 const UI_ONLY_INTERVAL: Duration = Duration::from_secs(2);
 /// Interval while nothing needs the active window.
