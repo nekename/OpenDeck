@@ -72,14 +72,61 @@ pub fn restart(app: &tauri::AppHandle) -> ! {
 	app.restart()
 }
 
-/// Convert an icon specified in a plugin manifest to its full path.
+/// Resolve an image filename or a manifest-style icon path.
 pub fn convert_icon(path: String) -> String {
+	if Path::new(&path).is_file() {
+		return path;
+	}
+
 	if Path::new(&(path.clone() + ".svg")).exists() {
 		path + ".svg"
 	} else if Path::new(&(path.clone() + "@2x.png")).exists() {
 		path + "@2x.png"
-	} else {
+	} else if Path::new(&(path.clone() + ".png")).exists() {
 		path + ".png"
+	} else {
+		path
+	}
+}
+
+#[cfg(test)]
+mod convert_icon_tests {
+	use super::convert_icon;
+	use std::{fs, path::PathBuf, time::SystemTime};
+
+	fn fixture_directory() -> PathBuf {
+		let timestamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+		let directory = std::env::temp_dir().join(format!("opendeck-icon-{}-{timestamp}", std::process::id()));
+		fs::create_dir(&directory).unwrap();
+		directory
+	}
+
+	#[test]
+	fn exact_file_wins_over_suffixed_candidates() {
+		let directory = fixture_directory();
+		let path = directory.join("90+.png").to_str().unwrap().to_owned();
+		fs::write(&path, []).unwrap();
+		fs::write(format!("{path}.svg"), []).unwrap();
+
+		assert_eq!(convert_icon(path.clone()), path);
+
+		fs::remove_dir_all(directory).unwrap();
+	}
+
+	#[test]
+	fn dotted_basename_uses_suffix_precedence_and_falls_back_to_input() {
+		let directory = fixture_directory();
+		let path = directory.join("mute.active").to_str().unwrap().to_owned();
+
+		assert_eq!(convert_icon(path.clone()), path);
+		fs::write(format!("{path}.png"), []).unwrap();
+		assert_eq!(convert_icon(path.clone()), format!("{path}.png"));
+		fs::write(format!("{path}@2x.png"), []).unwrap();
+		assert_eq!(convert_icon(path.clone()), format!("{path}@2x.png"));
+		fs::write(format!("{path}.svg"), []).unwrap();
+		assert_eq!(convert_icon(path.clone()), format!("{path}.svg"));
+
+		fs::remove_dir_all(directory).unwrap();
 	}
 }
 
