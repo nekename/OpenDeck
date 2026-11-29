@@ -391,21 +391,21 @@ If you have already donated, thank you so much for your support!"#,
 
 	app.run(|app, event| {
 		if let tauri::RunEvent::Exit = event {
-			futures::executor::block_on(async {
+			futures::executor::block_on(tokio::task::unconstrained(async {
 				let device_ids = shared::DEVICES.iter().filter(|entry| !entry.id.starts_with("sd-")).map(|entry| entry.id.clone()).collect::<Vec<_>>();
 				for id in device_ids {
 					let _ = events::outbound::devices::clear_screen(id).await;
 				}
-			});
+			}));
 
 			#[cfg(windows)]
 			{
 				std::thread::sleep(std::time::Duration::from_millis(750));
-				futures::executor::block_on(plugins::deactivate_plugins());
+				futures::executor::block_on(tokio::task::unconstrained(plugins::deactivate_plugins()));
 			}
 
 			let flush_future = store::profiles::flush_stale_profiles();
-			match futures::executor::block_on(flush_future) {
+			match futures::executor::block_on(tokio::task::unconstrained(flush_future)) {
 				Ok(_) => log::info!("Successfully flushed all stale profiles on exit"),
 				Err(error) => log::error!("Failed to flush stale profiles on exit: {error}"),
 			}
