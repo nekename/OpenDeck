@@ -40,6 +40,7 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 
 	// Ok, lets grab the selected profile
 	let selected_profile = locks.device_configs.get_selected_profile(&event.payload.id)?;
+	locks.profile_configs.load_profile(&event.payload, selected_profile).await?;
 	let profile = locks.profile_configs.get_profile(&event.payload, selected_profile)?;
 
 	// Let all the actions know they're about to go live

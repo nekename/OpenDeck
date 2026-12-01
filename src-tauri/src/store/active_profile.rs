@@ -36,6 +36,12 @@ impl ActiveProfiles {
 		let manifest = ProfileManifest::try_from_id(&device.id, id)?;
 		let mut profile = PaginatedProfile::try_from_manifest(manifest)?;
 
+		for page in &mut profile.pages {
+			page.keys.resize((device.rows * device.columns + device.touchpoints) as usize, None);
+			page.encoders.resize(device.encoders as usize, None);
+			page.infobars.resize(device.infobars as usize, None);
+		}
+
 		// Firstly, clear any actions which aren't available
 		let categories = CATEGORIES.read().await;
 		let actions = categories.values().flat_map(|v| v.actions.iter()).collect::<Vec<_>>();
