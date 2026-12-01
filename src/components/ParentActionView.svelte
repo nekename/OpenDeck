@@ -21,13 +21,13 @@
 	});
 
 	let children: ActionInstance[];
-	$: children = profile.keys[$inspectedParentAction!.position]!.children!;
+	$: children = profile.current_page.keys[$inspectedParentAction!.position]!.children!;
 	let parentUuid: string;
-	$: parentUuid = profile.keys[$inspectedParentAction!.position]!.action.uuid;
+	$: parentUuid = profile.current_page.keys[$inspectedParentAction!.position]!.action.uuid;
 	let parentContext: string;
-	$: parentContext = profile.keys[$inspectedParentAction!.position]!.context;
+	$: parentContext = profile.current_page.keys[$inspectedParentAction!.position]!.context;
 	let parentSettings: any;
-	$: parentSettings = profile.keys[$inspectedParentAction!.position]!.settings;
+	$: parentSettings = profile.current_page.keys[$inspectedParentAction!.position]!.settings;
 
 	function handleDragOver(event: DragEvent) {
 		event.preventDefault();
@@ -42,7 +42,7 @@
 			return;
 		}
 		let response: ActionInstance | null = await invoke("create_instance", { context: $inspectedParentAction, action });
-		if (response) profile.keys[$inspectedParentAction!.position] = response;
+		if (response) profile.current_page.keys[$inspectedParentAction!.position] = response;
 	}
 
 	async function handleDrop({ dataTransfer }: DragEvent) {
@@ -60,12 +60,12 @@
 	async function removeInstance(index: number, refocus = false) {
 		await invoke("remove_instance", { context: children[index].context });
 		children.splice(index, 1);
-		profile.keys[$inspectedParentAction!.position]!.children = children;
+		profile.current_page.keys[$inspectedParentAction!.position]!.children = children;
 
 		if (index == 0) {
-			profile.keys[$inspectedParentAction!.position]!.settings.delays?.splice(0, 1);
+			profile.current_page.keys[$inspectedParentAction!.position]!.settings.delays?.splice(0, 1);
 		} else {
-			profile.keys[$inspectedParentAction!.position]!.settings.delays?.splice(index - 1, 1);
+			profile.current_page.keys[$inspectedParentAction!.position]!.settings.delays?.splice(index - 1, 1);
 		}
 
 		if (!refocus) return;
@@ -85,7 +85,7 @@
 		const target = event.currentTarget as HTMLInputElement;
 		const val = Math.max(0, parseInt(target.value) || 0);
 		const settings = await invoke<any>("set_child_delay", { parentContext, index, delayMs: val });
-		profile.keys[$inspectedParentAction!.position]!.settings = settings;
+		profile.current_page.keys[$inspectedParentAction!.position]!.settings = settings;
 	}
 
 	function handleListKeydown(event: KeyboardEvent) {
