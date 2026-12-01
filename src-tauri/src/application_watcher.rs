@@ -48,8 +48,8 @@ pub fn init_application_watcher() {
 				let application_profiles = &APPLICATION_PROFILES.read().await.value;
 				let application = application_profiles.get(&app_name);
 				let default = application_profiles.get("opendeck_default");
-				for value in crate::shared::DEVICES.iter() {
-					let device = value.key();
+				let devices = crate::shared::DEVICES.iter().map(|v| v.key().clone()).collect::<Vec<_>>();
+				for device in &devices {
 					let Some(profile) = application.and_then(|d| d.get(device)).or(default.and_then(|d| d.get(device))) else {
 						continue;
 					};

@@ -48,7 +48,18 @@ pub struct SwitchProfileEvent {
 	profile: String,
 }
 
-pub async fn switch_profile(event: SwitchProfileEvent) -> Result<(), anyhow::Error> {
+pub async fn switch_profile(mut event: SwitchProfileEvent) -> Result<(), anyhow::Error> {
+	if !crate::shared::DEVICES.contains_key(&event.device) {
+		anyhow::bail!("device {} not found", event.device);
+	}
+
+	// Plugins identify profiles by name, so resolve names to IDs. IDs are accepted as they are.
+	let entries = crate::store::profile::get_profile_entries(&event.device);
+	let entry = entries.iter().find(|e| e.id.to_string() == event.profile).or_else(|| entries.iter().find(|e| e.name == event.profile));
+	let Some(entry) = entry else {
+		anyhow::bail!("profile {} not found on device {}", event.profile, event.device);
+	};
+	event.profile = entry.id.to_string();
 	let app_handle = crate::APP_HANDLE.get().unwrap();
 	app_handle.get_webview_window("main").unwrap().emit("switch_profile", event)?;
 	Ok(())

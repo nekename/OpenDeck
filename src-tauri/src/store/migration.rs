@@ -7,6 +7,7 @@ use crate::store::FromAndIntoDiskValue;
 use crate::store::profile::manifest::ProfileManifest;
 use crate::store::profile::profile::PaginatedProfile;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -59,6 +60,42 @@ pub fn migrate_legacy_profiles() -> Result<()> {
 		migrate_device_selection(&profiles_root, &device);
 	}
 
+	if let Err(e) = migrate_application_profiles() {
+		warn!("Failed to migrate application profiles: {e}");
+	}
+
+	Ok(())
+}
+
+/// Converts profile names in `applications.json` to profile UUIDs. Values that are already UUIDs are kept.
+fn migrate_application_profiles() -> Result<()> {
+	let path = config_dir().join("applications.json");
+	if !path.exists() {
+		return Ok(());
+	}
+
+	let mut value: HashMap<String, HashMap<String, String>> = serde_json::from_slice(&fs::read(&path)?)?;
+	let mut changed = false;
+	for devices in value.values_mut() {
+		devices.retain(|device, profile| {
+			if Uuid::parse_str(profile).is_ok() {
+				return true;
+			}
+			changed = true;
+			let uuid = derive_profile_uuid(device, profile);
+			if !ProfileManifest::exists(device, uuid) {
+				warn!("Profile '{profile}' for device '{device}' did not migrate; removing it from application profiles");
+				return false;
+			}
+			*profile = uuid.to_string();
+			true
+		});
+	}
+
+	if changed {
+		fs::copy(&path, path.with_extension("json.migrated"))?;
+		fs::write(&path, serde_json::to_string_pretty(&value)?)?;
+	}
 	Ok(())
 }
 
