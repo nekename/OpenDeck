@@ -1,10 +1,12 @@
 use super::Error;
 
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
-use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
+use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_active_page, DEVICE_CONFIGS};
 
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs::remove_dir_all;
+use uuid::Uuid;
+use crate::events::outbound::devices;
 
 #[command]
 pub async fn create_instance(app: AppHandle, mut action: Action, context: Context) -> Result<Option<ActionInstance>, Error> {
@@ -27,6 +29,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 		};
 
 		let instance = ActionInstance {
+			id: Uuid::new_v4(),
 			action: action.clone(),
 			context: ActionContext::from_context(context.clone(), index),
 			states: action.states.clone(),
@@ -44,7 +47,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			let _ = update_state(&app, parent.context.clone(), &mut locks).await;
 		}
 
-		save_profile_now(&context.device, &mut locks).await?;
+		save_active_page(&context.device, &mut locks).await?;
 		drop(locks);
 		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
 
@@ -53,6 +56,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 		Ok(slot)
 	} else {
 		let instance = ActionInstance {
+			id: Uuid::new_v4(),
 			action: action.clone(),
 			context: ActionContext::from_context(context.clone(), 0),
 			states: action.states.clone(),
@@ -68,7 +72,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 		*slot = Some(instance.clone());
 		let slot = slot.clone();
 
-		save_profile_now(&context.device, &mut locks).await?;
+		save_active_page(&context.device, &mut locks).await?;
 		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
 
 		Ok(slot)
@@ -79,7 +83,7 @@ fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
 	config_dir()
 		.join("images")
 		.join(&context.device)
-		.join(&context.profile)
+		.join(&context.profile.to_string())
 		.join(format!("{}.{}.{}", context.controller, context.position, context.index))
 }
 
@@ -153,7 +157,7 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 
 	let _ = crate::events::outbound::will_appear::will_appear(&new).await;
 
-	save_profile_now(&destination.device, &mut locks).await?;
+	save_active_page(&destination.device, &mut locks).await?;
 
 	Ok(Some(new))
 }
@@ -211,7 +215,7 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 		}
 	}
 
-	save_profile_now(&context.device, &mut locks).await?;
+	save_active_page(&context.device, &mut locks).await?;
 
 	Ok(())
 }
@@ -240,7 +244,7 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 	let reference = get_instance_mut(&context, &mut locks).await?.unwrap();
 	reference.states[index as usize] = state;
 	let clone = reference.clone();
-	save_profile_now(&context.device, &mut locks).await?;
+	save_active_page(&context.device, &mut locks).await?;
 	crate::events::outbound::states::title_parameters_did_change(&clone, index).await?;
 	Ok(())
 }
@@ -269,17 +273,18 @@ pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_
 	}
 	let parent_settings = parent.settings.clone();
 
-	save_profile_now(&parent_context.device, &mut locks).await?;
+	save_active_page(&parent_context.device, &mut locks).await?;
 	Ok(parent_settings)
 }
 
 #[command]
 pub async fn update_image(context: Context, image: Option<String>) {
-	if Some(&context.profile) != crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&context.device).ok().as_ref() {
+	let current = DEVICE_CONFIGS.write().await.get_selected_profile(&context.device).ok();
+	if Some(context.profile) != current {
 		return;
 	}
 
-	if let Err(error) = crate::events::outbound::devices::update_image(context, image).await {
+	if let Err(error) = devices::update_image(context, image).await {
 		log::warn!("Failed to update device image: {}", error);
 	}
 }

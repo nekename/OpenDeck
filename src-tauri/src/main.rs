@@ -28,6 +28,7 @@ use tauri::{
 	tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_log::{Target, TargetKind};
+use crate::store::migration::migrate_legacy_profiles;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 const SAVE_PROBE: Duration = Duration::from_secs(30);
@@ -89,6 +90,7 @@ async fn main() {
 			frontend::profiles::get_profiles,
 			frontend::profiles::get_selected_profile,
 			frontend::profiles::set_selected_profile,
+			frontend::profiles::create_profile,
 			frontend::profiles::delete_profile,
 			frontend::profiles::rename_profile,
 			frontend::property_inspector::make_info,
@@ -109,6 +111,9 @@ async fn main() {
 		])
 		.setup(|app| {
 			APP_HANDLE.set(app.handle().clone()).unwrap();
+
+			// Before we do anything, we should migrate profiles to the new format.
+			println!("{:?}", migrate_legacy_profiles());
 
 			#[cfg(windows)]
 			if !std::env::args().any(|v| v == "--hide") {

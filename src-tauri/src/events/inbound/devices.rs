@@ -1,99 +1,93 @@
 use super::PayloadEvent;
+use anyhow::{Result, bail};
 
 use crate::plugins::DEVICE_NAMESPACES;
 use crate::shared::DEVICES;
-use crate::store::profiles::get_device_profiles;
+use crate::store::profiles::acquire_locks_mut;
 
+use crate::device_sleep;
+use crate::events::frontend;
+use crate::events::outbound::{devices, will_appear};
+use crate::store::profile::get_profile_entries;
 use serde::Deserialize;
 
-pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::DeviceInfo>) -> Result<(), anyhow::Error> {
-	if uuid.is_empty() || Some(uuid) == DEVICE_NAMESPACES.read().await.get(&event.payload.id[..2]).map(|x| x.as_str()) {
-		if let Ok(profiles) = get_device_profiles(&event.payload.id) {
-			let mut profile_stores = crate::store::profiles::PROFILE_STORES.write().await;
-			for profile in profiles {
-				// This is called to initialise the store for each profile when the device is registered.
-				if let Err(e) = profile_stores.get_profile_store_mut(&event.payload, &profile).await {
-					log::error!("{}", e);
-				}
-			}
-		}
-
-		event.payload.plugin = uuid.to_owned();
-		let _ = crate::events::outbound::devices::device_did_connect(&event.payload.id, (&event.payload).into()).await;
-		DEVICES.insert(event.payload.id.clone(), event.payload.clone());
-		let _ = crate::events::outbound::devices::set_device_brightness(&event.payload.id, crate::store::get_settings().value.brightness).await;
-		let _ = crate::device_sleep::apply_initial_device_sleep(&event.payload.id).await;
-		crate::events::frontend::update_devices().await;
-
-		let mut locks = crate::store::profiles::acquire_locks_mut().await;
-		let selected_profile = locks.device_stores.get_selected_profile(&event.payload.id)?;
-		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload.id).unwrap(), &selected_profile)?;
-		for instance in profile
-			.value
-			.keys
-			.iter()
-			.flatten()
-			.chain(profile.value.sliders.iter().flatten())
-			.chain(profile.value.infobars.iter().flatten())
-		{
-			let _ = crate::events::outbound::will_appear::will_appear(instance).await;
-		}
-
-		use tauri_plugin_aptabase::EventTracker;
-		let _ = crate::APP_HANDLE
-			.get()
-			.unwrap()
-			.track_event("device_registered", Some(serde_json::json!({ "name": event.payload.name })));
-
-		Ok(())
-	} else {
-		Err(anyhow::anyhow!("plugin {uuid} is not registered for device namespace {}", &event.payload.id[..2]))
+pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::DeviceInfo>) -> Result<()> {
+	let namespaces = DEVICE_NAMESPACES.read().await;
+	let namespace = namespaces.get(&event.payload.id[..2]).map(String::as_str);
+	if !uuid.is_empty() && Some(uuid) != namespace {
+		bail!("plugin {uuid} is not registered for device namespace {}", &event.payload.id[..2]);
 	}
+
+	// Grab a write lock
+	let mut locks = acquire_locks_mut().await;
+
+	// Load up the known Profiles for this Device
+	for profile in get_profile_entries(&event.payload.id) {
+		locks.profile_configs.load_profile(&event.payload, profile.id).await?;
+	}
+
+	// Store the plugin UUID for this device
+	event.payload.plugin = uuid.to_owned();
+
+	// Add this device to our devices store, and send initial connection messages
+	let _ = devices::device_did_connect(&event.payload.id, (&event.payload).into()).await;
+	DEVICES.insert(event.payload.id.clone(), event.payload.clone());
+	let _ = devices::set_device_brightness(&event.payload.id, crate::store::get_settings().value.brightness).await;
+
+	let _ = device_sleep::apply_initial_device_sleep(&event.payload.id).await;
+	frontend::update_devices().await;
+
+	// Ok, lets grab the selected profile
+	let selected_profile = locks.device_configs.get_selected_profile(&event.payload.id)?;
+	let profile = locks.profile_configs.get_profile(&event.payload, selected_profile)?;
+
+	// Let all the actions know they're about to go live
+	for action in profile.pages[profile.current].actions() {
+		let _ = will_appear::will_appear(action).await;
+	}
+
+	use tauri_plugin_aptabase::EventTracker;
+	let tracker = crate::APP_HANDLE.get().unwrap();
+	let _ = tracker.track_event("device_registered", Some(serde_json::json!({ "name": event.payload.name })));
+
+	Ok(())
 }
 
-pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Result<(), anyhow::Error> {
-	if uuid.is_empty() || Some(uuid) == DEVICE_NAMESPACES.read().await.get(&event.payload[..2]).map(|x| x.as_str()) {
-		if !DEVICES.contains_key(&event.payload) {
-			return Ok(());
-		}
-
-		let mut locks = crate::store::profiles::acquire_locks_mut().await;
-
-		let selected_profile = locks.device_stores.get_selected_profile(&event.payload)?;
-		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload).unwrap(), &selected_profile)?;
-		for instance in profile
-			.value
-			.keys
-			.iter()
-			.flatten()
-			.chain(profile.value.sliders.iter().flatten())
-			.chain(profile.value.infobars.iter().flatten())
-		{
-			let _ = crate::events::outbound::will_appear::will_disappear(instance, false).await;
-		}
-
-		// Flush any pending profile writes before removing the device.
-		if let Err(error) = crate::store::profiles::save_profile_now(&event.payload, &mut locks).await {
-			log::error!("Failed to flush profile for device {}: {error}", event.payload);
-		}
-
-		if let Ok(profiles) = get_device_profiles(&event.payload) {
-			for profile in profiles {
-				locks.profile_stores.remove_profile(&event.payload, &profile);
-			}
-		}
-
-		drop(locks);
-
-		let _ = crate::events::outbound::devices::device_did_disconnect(&event.payload).await;
-		DEVICES.remove(&event.payload);
-		crate::device_sleep::deregister_device(&event.payload);
-		crate::events::frontend::update_devices().await;
-
-		Ok(())
-	} else {
-		Err(anyhow::anyhow!("plugin {uuid} is not registered for device namespace {}", &event.payload[..2]))
+pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Result<()> {
+	let namespaces = DEVICE_NAMESPACES.read().await;
+	let namespace = namespaces.get(&event.payload[..2]).map(|x| x.as_str());
+	if !uuid.is_empty() && Some(uuid) != namespace {
+		bail!("plugin {uuid} is not registered for device namespace {}", &event.payload[..2]);
 	}
+
+	let Some(device_info) = DEVICES.get(&event.payload) else { return Ok(()) };
+	let mut locks = acquire_locks_mut().await;
+
+	// Firstly, we need to grab the current profile, and tell everything it's going away
+	let selected_profile = locks.device_configs.get_selected_profile(&device_info.id)?;
+	let profile = locks.profile_configs.get_profile(&device_info, selected_profile)?;
+
+	// Let all the actions know they're disappearing
+	for action in profile.pages[profile.current].actions() {
+		let _ = will_appear::will_disappear(action, false).await;
+	}
+
+	// Finally, unload all the profiles for this device
+	for profile in get_profile_entries(&device_info.id) {
+		locks.profile_configs.unload_profile(&device_info, profile.id);
+	}
+
+	drop(locks);
+
+	// Tell the world it's gone and remove it
+	let _ = devices::device_did_disconnect(&event.payload).await;
+	DEVICES.remove(&event.payload);
+
+	// Wait a moment, then update the frontend
+	device_sleep::deregister_device(&event.payload);
+	frontend::update_devices().await;
+
+	Ok(())
 }
 
 #[derive(Deserialize)]
@@ -103,14 +97,14 @@ pub struct PressPayload {
 }
 
 pub async fn key_down(event: PayloadEvent<PressPayload>) -> Result<(), anyhow::Error> {
-	if crate::device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
+	if device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
 		return Ok(());
 	}
 	crate::events::outbound::keypad::key_down(&event.payload.device, event.payload.position).await
 }
 
 pub async fn key_up(event: PayloadEvent<PressPayload>) -> Result<(), anyhow::Error> {
-	if crate::device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
+	if device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
 		return Ok(());
 	}
 	crate::events::outbound::keypad::key_up(&event.payload.device, event.payload.position).await
@@ -124,21 +118,21 @@ pub struct TicksPayload {
 }
 
 pub async fn encoder_change(event: PayloadEvent<TicksPayload>) -> Result<(), anyhow::Error> {
-	if crate::device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
+	if device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
 		return Ok(());
 	}
 	crate::events::outbound::encoder::dial_rotate(&event.payload.device, event.payload.position, event.payload.ticks).await
 }
 
 pub async fn encoder_down(event: PayloadEvent<PressPayload>) -> Result<(), anyhow::Error> {
-	if crate::device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
+	if device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
 		return Ok(());
 	}
 	crate::events::outbound::encoder::dial_press(&event.payload.device, "dialDown", event.payload.position).await
 }
 
 pub async fn encoder_up(event: PayloadEvent<PressPayload>) -> Result<(), anyhow::Error> {
-	if crate::device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
+	if device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
 		return Ok(());
 	}
 	crate::events::outbound::encoder::dial_press(&event.payload.device, "dialUp", event.payload.position).await

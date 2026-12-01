@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::env::var;
+use std::fmt;
+use std::fmt::Debug;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -8,9 +10,13 @@ use serde_inline_default::serde_inline_default;
 
 use anyhow::{Result, bail};
 use dashmap::DashMap;
+use log::debug;
 use streamdeck_strip_render::{get_incremental_renderer, strip_renderer::StripRenderer};
 use tauri::Manager;
 use tokio::sync::RwLock;
+use uuid::Uuid;
+use crate::store::profile::page::Page;
+use crate::store::profile::profile::PaginatedProfile;
 
 pub const PRODUCT_NAME: &str = include_str!("../../product_name.txt").trim_ascii();
 
@@ -365,7 +371,7 @@ pub struct TriggerDescription {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
 	pub device: String,
-	pub profile: String,
+	pub profile: Uuid,
 	pub controller: String,
 	pub position: u8,
 }
@@ -374,7 +380,7 @@ pub struct Context {
 #[derive(Clone, PartialEq, Eq, Hash, serde_with::SerializeDisplay, serde_with::DeserializeFromStr)]
 pub struct ActionContext {
 	pub device: String,
-	pub profile: String,
+	pub profile: Uuid,
 	pub controller: String,
 	pub position: u8,
 	pub index: u16,
@@ -394,7 +400,7 @@ impl std::str::FromStr for ActionContext {
 			return Err(anyhow::anyhow!("not enough segments"));
 		}
 		let device = segments[0].to_owned();
-		let profile = segments[1].to_owned();
+		let profile = Uuid::from_str(&segments[1].to_owned())?;
 		let controller = segments[2].to_owned();
 		let position = u8::from_str(segments[3])?;
 		let index = u16::from_str(segments[4])?;
@@ -440,12 +446,19 @@ impl From<&ActionContext> for Context {
 /// An instance of an action.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ActionInstance {
+	pub id: Uuid,
 	pub action: Action,
 	pub context: ActionContext,
 	pub states: Vec<ActionState>,
 	pub current_state: u16,
 	pub settings: serde_json::Value,
 	pub children: Option<Vec<ActionInstance>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ProfileEntry {
+	pub id: Uuid,
+	pub name: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -458,6 +471,60 @@ pub struct Profile {
 
 	#[serde(skip)]
 	pub stale: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfileView {
+	pub device: String,
+	pub id: Uuid,
+	pub name: String,
+
+	pub page_count: usize,
+	pub current_page_number: usize,
+
+	pub pinned: PageView,
+	pub current_page: PageView,
+}
+
+impl From<&PaginatedProfile> for ProfileView {
+	fn from(profile: &PaginatedProfile) -> Self {
+		Self {
+			device: profile.device.clone(),
+			id: profile.id,
+			name: profile.name.clone(),
+			page_count: profile.pages.len(),
+			current_page_number: profile.current,
+			pinned: PageView::from(&profile.pinned),
+			current_page: PageView::from(&profile.pages[profile.current]),
+		}
+	}
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PageView {
+	pub keys: Vec<Option<ActionInstance>>,
+	pub encoders: Vec<Option<ActionInstance>>,
+	pub infobars: Vec<Option<ActionInstance>>,
+}
+
+impl From<&Page> for PageView {
+	fn from(page: &Page) -> Self {
+		Self {
+			keys: page.keys.clone(),
+			encoders: page.encoders.clone(),
+			infobars: page.infobars.clone(),
+		}
+	}
+}
+
+impl Debug for PageView {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("PageView")
+			.field("keys", &self.keys.len())
+			.field("encoders", &self.encoders.len())
+			.field("infobars", &self.infobars.len())
+			.finish()
+	}
 }
 
 /// A map of category names to a list of actions in that category.
