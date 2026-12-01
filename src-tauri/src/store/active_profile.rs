@@ -37,9 +37,11 @@ impl ActiveProfiles {
 		let mut profile = PaginatedProfile::try_from_manifest(manifest)?;
 
 		for page in &mut profile.pages {
-			page.keys.resize((device.rows * device.columns + device.touchpoints) as usize, None);
-			page.encoders.resize(device.encoders as usize, None);
-			page.infobars.resize(device.infobars as usize, None);
+			// Only ever grow these, as the profile may be shared with a device that has more of them.
+			let keys = (device.rows * device.columns + device.touchpoints) as usize;
+			page.keys.resize(page.keys.len().max(keys), None);
+			page.encoders.resize(page.encoders.len().max(device.encoders as usize), None);
+			page.infobars.resize(page.infobars.len().max(device.infobars as usize), None);
 		}
 
 		// Firstly, clear any actions which aren't available

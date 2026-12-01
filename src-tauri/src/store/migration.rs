@@ -7,12 +7,12 @@ use crate::store::FromAndIntoDiskValue;
 use crate::store::profile::manifest::ProfileManifest;
 use crate::store::profile::profile::PaginatedProfile;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::store::profile::DeviceConfig;
-use anyhow::Result;
+use crate::store::profile::{DeviceConfig, get_profile_entries, profile_base_path};
+use anyhow::{Context, Result};
 use log::{info, warn};
 use uuid::Uuid;
 
@@ -35,11 +35,14 @@ pub fn migrate_legacy_profiles() -> Result<()> {
 		return Ok(());
 	}
 
+	// Scan everything before changing anything on disk: renaming a file would break any symlinks to it.
+	let mut devices = vec![];
+	let mut groups: BTreeMap<PathBuf, Vec<LegacyProfile>> = BTreeMap::new();
+
 	for entry in fs::read_dir(&profiles_root)?.flatten() {
 		// Top-level *files* here are DeviceConfig (`<device>.json`, selected-profile tracking),
-		// not profile data - only directories hold actual profiles.
-		let Ok(file_type) = entry.file_type() else { continue };
-		if !file_type.is_dir() {
+		// not profile data - only directories (or symlinks to them) hold actual profiles.
+		if !entry.path().is_dir() {
 			continue;
 		}
 
@@ -53,11 +56,26 @@ pub fn migrate_legacy_profiles() -> Result<()> {
 		};
 
 		for id in ids {
-			if let Err(e) = migrate_single_profile(&profiles_root, &device, &id) {
-				warn!("Failed to migrate legacy profile '{id}' for device '{device}': {e}");
+			let path = legacy_profile_path(&profiles_root, &device, &id);
+			match fs::canonicalize(&path) {
+				Ok(canonical) => groups.entry(canonical).or_default().push(LegacyProfile { device: device.clone(), id, path }),
+				Err(e) => warn!("Failed to resolve legacy profile '{id}' for device '{device}': {e}"),
 			}
 		}
-		migrate_device_selection(&profiles_root, &device);
+		devices.push(device);
+	}
+
+	let canonical_root = fs::canonicalize(&profiles_root)?;
+	for (canonical, group) in groups {
+		if let Err(e) = migrate_profile_group(&canonical_root, &canonical, group) {
+			warn!("Failed to migrate legacy profile '{}': {e}", canonical.display());
+		}
+	}
+
+	// Device configs may be symlinks to each other too, so only move them once all of them are read.
+	let migrated_configs = devices.iter().filter_map(|device| migrate_device_selection(&profiles_root, device)).collect::<Vec<_>>();
+	for path in migrated_configs {
+		let _ = backup_legacy_file(&path);
 	}
 
 	if let Err(e) = migrate_application_profiles() {
@@ -82,11 +100,10 @@ fn migrate_application_profiles() -> Result<()> {
 				return true;
 			}
 			changed = true;
-			let uuid = derive_profile_uuid(device, profile);
-			if !ProfileManifest::exists(device, uuid) {
+			let Some(uuid) = find_migrated_profile(device, profile) else {
 				warn!("Profile '{profile}' for device '{device}' did not migrate; removing it from application profiles");
 				return false;
-			}
+			};
 			*profile = uuid.to_string();
 			true
 		});
@@ -99,44 +116,134 @@ fn migrate_application_profiles() -> Result<()> {
 	Ok(())
 }
 
-fn migrate_single_profile(profiles_root: &Path, device: &str, id: &str) -> Result<()> {
-	let uuid = derive_profile_uuid(device, id);
+/// A legacy profile as seen by a device. Several of these may be the same file because of symlinks.
+struct LegacyProfile {
+	device: String,
+	id: String,
+	path: PathBuf,
+}
 
-	if ProfileManifest::exists(device, uuid) {
-		// Already converted on a previous run.
-		return Ok(());
+/// Migrates one legacy file along with everything that is a symlink to it. The file is converted once,
+/// for its owner. Other devices using it under the same name are linked to the owner's new profile.
+/// The legacy files are only moved out of the way once every device has its profile.
+fn migrate_profile_group(canonical_root: &Path, canonical: &Path, mut group: Vec<LegacyProfile>) -> Result<()> {
+	// The owner is the profile that isn't reached through a symlink. There is none if the file is outside
+	// of the profiles directory, in which case the first one is used.
+	group.sort_by(|a, b| (&a.device, &a.id).cmp(&(&b.device, &b.id)));
+	let owner_index = group.iter().position(|p| legacy_profile_path(canonical_root, &p.device, &p.id) == canonical).unwrap_or(0);
+	let owner = group.remove(owner_index);
+	let owner_uuid = derive_profile_uuid(&owner.device, &owner.id);
+
+	let mut changed = false;
+	if !ProfileManifest::exists(&owner.device, owner_uuid) {
+		convert_profile(&owner.path, &owner.device, &owner.id)?;
+		changed = true;
 	}
 
-	let path = legacy_profile_path(profiles_root, device, id);
-	let legacy_profile = load_legacy_profile(&path)?;
+	let mut result = Ok(());
+	for alias in &group {
+		let same_name = alias.device != owner.device && alias.id == owner.id;
+		if ProfileManifest::exists(&alias.device, derive_profile_uuid(&alias.device, &alias.id)) || (same_name && ProfileManifest::exists(&alias.device, owner_uuid)) {
+			// Already converted or linked on a previous run.
+			continue;
+		}
 
-	PaginatedProfile::try_from_legacy(device, uuid, legacy_profile)?.save()?;
-	backup_legacy_file(&path)?;
+		// The name is part of the shared profile, so a profile that has a different name can't be shared.
+		let linked = same_name
+			&& match link_profile(&owner.device, &alias.device, owner_uuid) {
+				Ok(()) => true,
+				Err(e) => {
+					warn!("Failed to link profile '{}' for device '{}': {e}", alias.id, alias.device);
+					false
+				}
+			};
+		if !linked {
+			warn!(
+				"Profile '{}' for device '{}' is no longer shared with '{}'; migrating it as a copy",
+				alias.id, alias.device, owner.device
+			);
+			if let Err(e) = convert_profile(&owner.path, &alias.device, &alias.id) {
+				result = result.and(Err(e.context(format!("device '{}'", alias.device))));
+				continue;
+			}
+		}
+		changed = true;
+	}
+	result?;
 
-	info!("Migrated legacy profile '{id}' for device '{device}' -> {uuid}");
+	if changed {
+		// Several paths may lead to the same directory entry through symlinked directories.
+		let mut entries = BTreeSet::new();
+		for profile in group.iter().chain(std::iter::once(&owner)) {
+			let parent = profile.path.parent().context("profile has no parent directory")?;
+			let name = profile.path.file_name().context("profile has no file name")?;
+			entries.insert(fs::canonicalize(parent)?.join(name));
+		}
+		// Files outside of the profiles directory aren't ours to move.
+		for entry in entries.iter().filter(|e| e.starts_with(canonical_root)) {
+			backup_legacy_file(entry)?;
+		}
+	}
 
 	Ok(())
+}
+
+/// Converts the legacy file at `path` to a new profile for `device` with the name `id`.
+fn convert_profile(path: &Path, device: &str, id: &str) -> Result<()> {
+	let uuid = derive_profile_uuid(device, id);
+	let mut profile = PaginatedProfile::try_from_legacy(device, uuid, load_legacy_profile(path)?)?;
+	profile.name = id.to_owned();
+	profile.save()?;
+
+	info!("Migrated legacy profile '{id}' for device '{device}' -> {uuid}");
+	Ok(())
+}
+
+/// Shares a migrated profile with another device. The directory has to keep the profile's UUID, as that is
+/// also stored in its manifest.
+fn link_profile(owner: &str, device: &str, uuid: Uuid) -> Result<()> {
+	let device_dir = profile_base_path().join(device);
+	fs::create_dir_all(&device_dir)?;
+
+	let target = Path::new("..").join(owner).join(uuid.to_string());
+	let link = device_dir.join(uuid.to_string());
+	#[cfg(unix)]
+	std::os::unix::fs::symlink(target, link)?;
+	#[cfg(windows)]
+	std::os::windows::fs::symlink_dir(target, link)?;
+
+	info!("Linked profile {uuid} of device '{owner}' to device '{device}'");
+	Ok(())
+}
+
+/// Finds the migrated profile for a legacy profile name. Shared profiles have the UUID of their owner, so
+/// those are found by name.
+fn find_migrated_profile(device: &str, id: &str) -> Option<Uuid> {
+	let uuid = derive_profile_uuid(device, id);
+	if ProfileManifest::exists(device, uuid) {
+		return Some(uuid);
+	}
+	get_profile_entries(device).into_iter().find(|e| e.name == id).map(|e| e.id)
 }
 
 /// Carries a device's legacy selected-profile preference forward, if it had one and that
 /// profile actually migrated successfully. Safe to call even if there's no legacy config at
 /// all - it's a no-op in that case, leaving the "no selection yet" resolution (still TODO) to
-/// handle it later.
-fn migrate_device_selection(profiles_root: &Path, device: &str) {
+/// handle it later. Returns the legacy config's path if it's no longer needed.
+fn migrate_device_selection(profiles_root: &Path, device: &str) -> Option<PathBuf> {
 	let config_path = profiles_root.join(format!("{device}.json"));
 
-	let Ok(contents) = fs::read(&config_path) else { return };
+	let Ok(contents) = fs::read(&config_path) else { return None };
 	let Ok(value) = serde_json::from_slice::<serde_json::Value>(&contents) else {
 		warn!("Legacy device config for '{device}' is not valid JSON, leaving unmigrated");
-		return;
+		return None;
 	};
-	let Some(legacy_id) = value.get("selected_profile").and_then(|v| v.as_str()) else { return };
+	let legacy_id = value.get("selected_profile").and_then(|v| v.as_str())?;
 
-	let uuid = derive_profile_uuid(device, legacy_id);
-	if !ProfileManifest::exists(device, uuid) {
+	let Some(uuid) = find_migrated_profile(device, legacy_id) else {
 		warn!("Selected profile '{legacy_id}' for device '{device}' did not migrate; leaving selection unresolved");
-		return;
-	}
+		return None;
+	};
 
 	if let Err(e) = (DeviceConfig {
 		device: device.to_owned(),
@@ -145,8 +252,9 @@ fn migrate_device_selection(profiles_root: &Path, device: &str) {
 	.save()
 	{
 		warn!("Failed to persist migrated device selection for '{device}': {e}");
+		return None;
 	}
-	let _ = backup_legacy_file(&config_path);
+	Some(config_path)
 }
 
 /// Read + parse a legacy profile file directly (rather than going through `Store::new`, which
@@ -161,10 +269,7 @@ fn load_legacy_profile(path: &Path) -> Result<Profile> {
 
 fn legacy_profile_path(profiles_root: &Path, device: &str, id: &str) -> PathBuf {
 	let mut path = profiles_root.join(device);
-	for part in id.split('/') {
-		path = path.join(part);
-	}
-	path.set_extension("json");
+	path.extend(format!("{id}.json").split('/'));
 	path
 }
 
@@ -172,7 +277,8 @@ fn legacy_profile_path(profiles_root: &Path, device: &str, id: &str) -> PathBuf 
 /// the first release this ships in. Once you're confident every install has gone through the
 /// sweep, this can be swapped for a straight `fs::remove_file`.
 fn backup_legacy_file(path: &Path) -> Result<()> {
-	if path.exists() {
+	// Symlinks are moved themselves, even if their target has been moved already.
+	if fs::symlink_metadata(path).is_ok() {
 		fs::rename(path, path.with_extension("json.migrated"))?;
 	}
 	// these were only ever fallbacks for `Store`'s own crash-safety; once migrated, they're
@@ -194,19 +300,18 @@ fn find_legacy_profile_ids(device_dir: &Path) -> Result<Vec<String>> {
 	let mut ids = vec![];
 
 	for entry in fs::read_dir(device_dir)?.flatten() {
-		let Ok(file_type) = entry.file_type() else { continue };
+		let path = entry.path();
 		let name = entry.file_name().to_string_lossy().into_owned();
 
-		if file_type.is_file() {
+		if path.is_file() {
 			if let Some(id) = strip_known_suffix(&name) {
 				ids.push(id.to_owned());
 			}
-		} else if file_type.is_dir() {
+		} else if path.is_dir() {
 			// One level of folder nesting, matching the "folder/name" convention ProfileManager
 			// already uses.
 			for subentry in fs::read_dir(entry.path())?.flatten() {
-				let Ok(sub_file_type) = subentry.file_type() else { continue };
-				if !sub_file_type.is_file() {
+				if !subentry.path().is_file() {
 					continue;
 				}
 				let sub_name = subentry.file_name().to_string_lossy().into_owned();
