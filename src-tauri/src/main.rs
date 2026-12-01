@@ -230,10 +230,7 @@ If you have already donated, thank you so much for your support!"#,
 			power_events::init_power_events();
 
 			let icon = tray_icon(app.handle());
-			let label = IconMenuItemBuilder::with_id("label", PRODUCT_NAME)
-				.icon(icon.clone())
-				.enabled(false)
-				.build(app)?;
+			let label = IconMenuItemBuilder::with_id("label", PRODUCT_NAME).icon(icon.clone()).enabled(false).build(app)?;
 			let show = MenuItemBuilder::with_id("show", "Show").build(app)?;
 			let hide = MenuItemBuilder::with_id("hide", "Hide").build(app)?;
 			let restart = MenuItemBuilder::with_id("restart", "Restart").build(app)?;
