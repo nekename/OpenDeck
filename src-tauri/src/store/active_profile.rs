@@ -87,6 +87,22 @@ impl ActiveProfiles {
 		Ok(())
 	}
 
+	pub fn save_stale(&mut self, device: Option<&str>) -> Result<()> {
+		let mut result = Ok(());
+		for profile in self.profiles.values_mut().filter(|p| device.is_none_or(|d| p.device == d)) {
+			for page in std::iter::once(&mut profile.pinned).chain(&mut profile.pages).filter(|p| p.stale) {
+				match page.save() {
+					Ok(()) => page.stale = false,
+					Err(error) => {
+						log::error!("Failed to save page {}: {error}", page.id);
+						result = result.and(Err(error));
+					}
+				}
+			}
+		}
+		result
+	}
+
 	pub fn unload_profile(&mut self, device: &DeviceInfo, id: Uuid) {
 		let identifier = Self::identifier(&device.id, id);
 		self.profiles.remove(&identifier);

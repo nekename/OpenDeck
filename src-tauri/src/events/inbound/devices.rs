@@ -75,6 +75,10 @@ pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Resul
 		let _ = will_appear::will_disappear(action, false).await;
 	}
 
+	if let Err(error) = locks.profile_configs.save_stale(Some(&device_info.id)) {
+		log::error!("Failed to flush profiles for device {}: {error}", device_info.id);
+	}
+
 	// Finally, unload all the profiles for this device
 	for profile in get_profile_entries(&device_info.id) {
 		locks.profile_configs.unload_profile(&device_info, profile.id);

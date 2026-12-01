@@ -99,11 +99,10 @@ pub async fn get_instance_mut<'a>(context: &crate::shared::ActionContext, locks:
 }
 
 pub async fn mark_profile_stale(device_id: &str, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
-	// let selected_profile = locks.device_stores.get_selected_profile(device_id)?;
-	// let device = DEVICES.get(device_id).ok_or_else(|| anyhow!("device not found"))?;
-	// let store = locks.profile_stores.get_profile_store_mut(&device, &selected_profile).await?;
-	// store.value.stale = true;
-
+	let selected = locks.device_configs.get_selected_profile(device_id)?;
+	let device = DEVICES.get(device_id).ok_or_else(|| anyhow!("device not found"))?;
+	let profile = locks.profile_configs.get_profile_mut(&device, selected)?;
+	profile.pages[profile.current].stale = true;
 	Ok(())
 }
 
@@ -114,16 +113,12 @@ pub async fn save_active_page(device_id: &str, locks: &mut LocksMut<'_>) -> Resu
 	let profile = locks.profile_configs.get_profile_mut(&device, selected_profile)?;
 	let page = &mut profile.pages[profile.current];
 
-	page.save()
+	page.save()?;
+	page.stale = false;
+	Ok(())
 }
 
 pub async fn flush_stale_profiles() -> Result<(), anyhow::Error> {
-	// let mut locks = acquire_locks_mut().await;
-	// for store in locks.profile_stores.stores.values_mut() {
-	// 	if store.value.stale {
-	// 		store.save()?;
-	// 		store.value.stale = false;
-	// 	}
-	// }
-	Ok(())
+	acquire_locks_mut().await.profile_configs.save_stale(None)
 }
+
