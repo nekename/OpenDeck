@@ -119,11 +119,7 @@ fn get_profile_manifests(device: &str) -> Vec<ProfileManifest> {
 	// Find all directories in this path
 	if let Ok(entries) = fs::read_dir(&profile_base_path) {
 		for entry in entries.flatten() {
-			let Ok(file_type) = entry.file_type() else {
-				continue;
-			};
-
-			if !file_type.is_dir() {
+			if !entry.path().is_dir() {
 				continue;
 			}
 
