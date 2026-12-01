@@ -1,4 +1,4 @@
-use crate::shared::{config_dir, ProfileEntry};
+use crate::shared::{ProfileEntry, config_dir};
 use crate::store::profile::manifest::ProfileManifest;
 use crate::store::profile::profile::PaginatedProfile;
 use anyhow::{Result, bail};

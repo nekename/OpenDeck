@@ -22,13 +22,13 @@ use shared::PRODUCT_NAME;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::store::migration::migrate_legacy_profiles;
 use tauri::{
 	AppHandle, Builder, Manager, WindowEvent,
 	menu::{IconMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem},
 	tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_log::{Target, TargetKind};
-use crate::store::migration::migrate_legacy_profiles;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 const SAVE_PROBE: Duration = Duration::from_secs(30);

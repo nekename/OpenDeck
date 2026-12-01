@@ -8,6 +8,8 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
 use serde_inline_default::serde_inline_default;
 
+use crate::store::profile::page::Page;
+use crate::store::profile::profile::PaginatedProfile;
 use anyhow::{Result, bail};
 use dashmap::DashMap;
 use log::debug;
@@ -15,8 +17,6 @@ use streamdeck_strip_render::{get_incremental_renderer, strip_renderer::StripRen
 use tauri::Manager;
 use tokio::sync::RwLock;
 use uuid::Uuid;
-use crate::store::profile::page::Page;
-use crate::store::profile::profile::PaginatedProfile;
 
 pub const PRODUCT_NAME: &str = include_str!("../../product_name.txt").trim_ascii();
 
