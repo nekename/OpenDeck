@@ -121,4 +121,3 @@ pub async fn save_active_page(device_id: &str, locks: &mut LocksMut<'_>) -> Resu
 pub async fn flush_stale_profiles() -> Result<(), anyhow::Error> {
 	acquire_locks_mut().await.profile_configs.save_stale(None)
 }
-

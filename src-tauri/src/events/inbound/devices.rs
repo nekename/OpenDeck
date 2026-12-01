@@ -18,8 +18,8 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 		bail!("plugin {uuid} is not registered for device namespace {}", &event.payload.id[..2]);
 	}
 
-	// Grab a write lock
 	drop(namespaces);
+	// Grab a write lock
 	let mut locks = acquire_locks_mut().await;
 
 	// Load up the known Profiles for this Device
