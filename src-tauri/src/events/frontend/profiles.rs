@@ -17,7 +17,7 @@ pub fn get_profiles(device: &str) -> Vec<ProfileEntry> {
 #[command]
 pub async fn get_selected_profile(device: String) -> Result<ProfileView, Error> {
 	debug!("Getting Active Profile for: {}", device);
-	let Some(device_info) = DEVICES.get(&device) else {
+	let Some(device_info) = DEVICES.get(&device).map(|d| d.clone()) else {
 		return Err(Error::new(format!("device {device} not found")));
 	};
 
@@ -36,7 +36,7 @@ pub async fn get_selected_profile(device: String) -> Result<ProfileView, Error> 
 pub async fn set_selected_profile(device: String, id: Uuid) -> Result<(), Error> {
 	debug!("Setting Active Profile for: {} to {}", device, id);
 
-	let Some(device_info) = DEVICES.get(&device) else {
+	let Some(device_info) = DEVICES.get(&device).map(|d| d.clone()) else {
 		debug!("Device {} not found", device);
 		return Err(Error::new(format!("device {device} not found")));
 	};
@@ -94,7 +94,7 @@ pub async fn set_selected_profile(device: String, id: Uuid) -> Result<(), Error>
 
 #[command]
 pub async fn create_profile(device: String, name: String) -> Result<ProfileEntry, Error> {
-	let Some(device_info) = DEVICES.get(&device) else {
+	let Some(device_info) = DEVICES.get(&device).map(|d| d.clone()) else {
 		return Err(Error::new(format!("device {device} not found")));
 	};
 
@@ -106,7 +106,7 @@ pub async fn create_profile(device: String, name: String) -> Result<ProfileEntry
 
 #[command]
 pub async fn delete_profile(device: String, profile: Uuid) -> Result<(), Error> {
-	let Some(device_info) = DEVICES.get(&device) else {
+	let Some(device_info) = DEVICES.get(&device).map(|d| d.clone()) else {
 		return Err(Error::new(format!("device {device} not found")));
 	};
 
@@ -124,7 +124,7 @@ pub async fn delete_profile(device: String, profile: Uuid) -> Result<(), Error> 
 
 #[command]
 pub async fn rename_profile(device: String, id: Uuid, name: String) -> Result<(), Error> {
-	let Some(device_info) = DEVICES.get(&device) else {
+	let Some(device_info) = DEVICES.get(&device).map(|d| d.clone()) else {
 		return Err(Error::new(format!("device {device} not found")));
 	};
 

@@ -19,6 +19,7 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 	}
 
 	// Grab a write lock
+	drop(namespaces);
 	let mut locks = acquire_locks_mut().await;
 
 	// Load up the known Profiles for this Device
@@ -60,7 +61,9 @@ pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Resul
 		bail!("plugin {uuid} is not registered for device namespace {}", &event.payload[..2]);
 	}
 
-	let Some(device_info) = DEVICES.get(&event.payload) else { return Ok(()) };
+	drop(namespaces);
+
+	let Some(device_info) = DEVICES.get(&event.payload).map(|d| d.clone()) else { return Ok(()) };
 	let mut locks = acquire_locks_mut().await;
 
 	// Firstly, we need to grab the current profile, and tell everything it's going away
