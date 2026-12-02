@@ -1,7 +1,7 @@
 use super::Error;
 
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, DEVICES, config_dir};
-use crate::store::profiles::{DEVICE_CONFIGS, LocksMut, acquire_locks_mut, get_instance_cloned, get_slot_mut, save_active_page};
+use crate::store::profiles::{DEVICE_CONFIGS, LocksMut, acquire_locks_mut, get_instance_cloned, save_active_page};
 
 use crate::events::frontend::profiles::set_actions_visible;
 use crate::events::outbound::devices;
@@ -488,10 +488,12 @@ fn find_instance_mut<'a>(slot: &'a mut Option<ActionInstance>, context: &ActionC
 #[command]
 pub async fn set_state(context: ActionContext, index: u16, state: ActionState, pinned: bool) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
-	let mut layer: Context = (&context).into();
-	layer.pinned = pinned;
+	let device = DEVICES.get(&context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
+	let profile = locks.profile_configs.get_profile_mut(&device, context.profile)?;
 
-	let slot = get_slot_mut(&layer, &mut locks).await?;
+	let Some(slot) = profile.page_slot_mut(pinned, &context.controller, context.position as usize) else {
+		return Ok(());
+	};
 	let Some(reference) = find_instance_mut(slot, &context) else {
 		return Ok(());
 	};
@@ -505,10 +507,13 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState, p
 #[command]
 pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_ms: u64, pinned: bool) -> Result<serde_json::Value, Error> {
 	let mut locks = acquire_locks_mut().await;
-	let mut context: Context = (&parent_context).into();
-	context.pinned = pinned;
+	let device = DEVICES.get(&parent_context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", parent_context.device)))?;
+	let profile = locks.profile_configs.get_profile_mut(&device, parent_context.profile)?;
 
-	let Some(parent) = get_slot_mut(&context, &mut locks).await? else {
+	let Some(parent) = profile.page_slot_mut(pinned, &parent_context.controller, parent_context.position as usize) else {
+		return Ok(serde_json::Value::Null);
+	};
+	let Some(parent) = parent else {
 		return Ok(serde_json::Value::Null);
 	};
 	if parent.context != parent_context {
