@@ -20,14 +20,15 @@
 		first?.focus();
 	});
 
-	let children: ActionInstance[];
-	$: children = profile.current_page.keys[$inspectedParentAction!.position]!.children!;
-	let parentUuid: string;
-	$: parentUuid = profile.current_page.keys[$inspectedParentAction!.position]!.action.uuid;
-	let parentContext: string;
-	$: parentContext = profile.current_page.keys[$inspectedParentAction!.position]!.context;
-	let parentSettings: any;
-	$: parentSettings = profile.current_page.keys[$inspectedParentAction!.position]!.settings;
+	// A multiaction or toggle action can live on the pinned page too, so edit whichever page
+	// the parent was selected from.
+	$: parentPinned = $inspectedParentAction?.pinned ?? false;
+	$: parentPage = parentPinned ? profile.pinned : profile.current_page;
+	$: parent = parentPage.keys[$inspectedParentAction!.position]!;
+	$: children = parent.children!;
+	$: parentUuid = parent.action.uuid;
+	$: parentContext = parent.context;
+	$: parentSettings = parent.settings;
 
 	function handleDragOver(event: DragEvent) {
 		event.preventDefault();
@@ -41,8 +42,9 @@
 		) {
 			return;
 		}
-		let response: ActionInstance | null = await invoke("create_instance", { context: $inspectedParentAction, action });
-		if (response) profile.current_page.keys[$inspectedParentAction!.position] = response;
+		let context = { ...$inspectedParentAction!, pinned: parentPinned };
+		let response: ActionInstance | null = await invoke("create_instance", { context, action });
+		if (response) parentPage.keys[$inspectedParentAction!.position] = response;
 	}
 
 	async function handleDrop({ dataTransfer }: DragEvent) {
@@ -58,14 +60,14 @@
 	}
 
 	async function removeInstance(index: number, refocus = false) {
-		await invoke("remove_instance", { context: children[index].context });
+		await invoke("remove_instance", { context: children[index].context, pinned: parentPinned });
 		children.splice(index, 1);
-		profile.current_page.keys[$inspectedParentAction!.position]!.children = children;
+		parentPage.keys[$inspectedParentAction!.position]!.children = children;
 
 		if (index == 0) {
-			profile.current_page.keys[$inspectedParentAction!.position]!.settings.delays?.splice(0, 1);
+			parentPage.keys[$inspectedParentAction!.position]!.settings.delays?.splice(0, 1);
 		} else {
-			profile.current_page.keys[$inspectedParentAction!.position]!.settings.delays?.splice(index - 1, 1);
+			parentPage.keys[$inspectedParentAction!.position]!.settings.delays?.splice(index - 1, 1);
 		}
 
 		if (!refocus) return;
@@ -84,8 +86,8 @@
 	async function setDelay(index: number, event: Event) {
 		const target = event.currentTarget as HTMLInputElement;
 		const val = Math.max(0, parseInt(target.value) || 0);
-		const settings = await invoke<any>("set_child_delay", { parentContext, index, delayMs: val });
-		profile.current_page.keys[$inspectedParentAction!.position]!.settings = settings;
+		const settings = await invoke<any>("set_child_delay", { parentContext, index, delayMs: val, pinned: parentPinned });
+		parentPage.keys[$inspectedParentAction!.position]!.settings = settings;
 	}
 
 	function handleListKeydown(event: KeyboardEvent) {

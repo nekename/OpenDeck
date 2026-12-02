@@ -17,7 +17,9 @@
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
-	import { tick } from "svelte";
+	import { createEventDispatcher, tick } from "svelte";
+
+	const dispatch = createEventDispatcher();
 
 	export let context: Context | null;
 	export let label: string = "";
@@ -50,12 +52,15 @@
 		}
 	}
 
-	listen("update_state", ({ payload }: { payload: { context: string; contents: ActionInstance | null } }) => {
-		if (payload.context == slot?.context) slot = payload.contents;
+	listen("update_state", ({ payload }: { payload: { context: string; contents: ActionInstance | null; pinned: boolean } }) => {
+		if (payload.context == slot?.context && payload.pinned == (context?.pinned ?? false)) slot = payload.contents;
 	});
 
 	listen("key_moved", ({ payload }: { payload: { context: Context; pressed: boolean } }) => {
-		if (JSON.stringify(context) == JSON.stringify(payload.context)) pressed = payload.pressed;
+		// Physical input addresses the slot, not the pinned layer the UI may be showing.
+		const sameSlot = (a: Context | null, b: Context) =>
+			a != null && a.device == b.device && a.profile == b.profile && a.controller == b.controller && a.position == b.position;
+		if (sameSlot(context, payload.context)) pressed = payload.pressed;
 	});
 
 	function select(event: MouseEvent | KeyboardEvent) {
@@ -121,10 +126,11 @@
 	async function clear() {
 		$openContextMenu = null;
 		if (!slot) return;
-		await invoke("remove_instance", { context: slot.context });
+		await invoke("remove_instance", { context: slot.context, pinned: context?.pinned ?? false });
 		showEditor = false;
 		slot = null;
 		inslot = slot;
+		dispatch("changed");
 		await tick();
 		$inspectedInstance = context;
 	}
@@ -262,5 +268,5 @@
 {/if}
 
 {#if slot && showEditor}
-	<InstanceEditor bind:instance={slot} bind:showEditor />
+	<InstanceEditor bind:instance={slot} bind:showEditor pinned={context?.pinned ?? false} />
 {/if}
