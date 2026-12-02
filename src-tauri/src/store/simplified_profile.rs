@@ -16,11 +16,15 @@ pub struct DiskActionContext {
 	pub controller: String,
 	pub position: u8,
 	pub index: u16,
+
+	/// Whether the action's files belong to the pinned page. Page image directories
+	/// keep their historical shape, while pinned ones get a distinct suffix.
+	pub pinned: bool,
 }
 
 impl std::fmt::Display for DiskActionContext {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}.{}.{}", self.controller, self.position, self.index)
+		write!(f, "{}.{}.{}{}", self.controller, self.position, self.index, if self.pinned { ".p" } else { "" })
 	}
 }
 
@@ -28,14 +32,18 @@ impl std::str::FromStr for DiskActionContext {
 	type Err = std::num::ParseIntError;
 	fn from_str(s: &str) -> Result<Self, Self::Err> {
 		let segments: Vec<&str> = s.split('.').collect();
-		let mut offset: usize = 0;
-		if segments.len() == 5 {
-			offset = 2;
-		}
+		// Older paths are 3 segments; exported or absolute paths add device and profile.
+		let offset = if segments.len() >= 5 { segments.len() - 3 } else { 0 };
 		let controller = segments[offset].to_owned();
 		let position = u8::from_str(segments[1 + offset])?;
 		let index = u16::from_str(segments[2 + offset])?;
-		Ok(Self { controller, position, index })
+		let pinned = segments.get(offset + 3).is_some_and(|segment| *segment == "p");
+		Ok(Self {
+			controller,
+			position,
+			index,
+			pinned,
+		})
 	}
 }
 
@@ -45,6 +53,7 @@ impl From<ActionContext> for DiskActionContext {
 			controller: value.controller,
 			position: value.position,
 			index: value.index,
+			pinned: value.pinned,
 		}
 	}
 }
@@ -58,7 +67,7 @@ impl DiskActionContext {
 			controller: self.controller,
 			position: self.position,
 			index: self.index,
-			pinned: false,
+			pinned: self.pinned,
 		}
 	}
 }
