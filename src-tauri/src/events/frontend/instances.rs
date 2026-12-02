@@ -110,7 +110,7 @@ fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
 		.join("images")
 		.join(&context.device)
 		.join(&context.profile.to_string())
-		.join(format!("{}.{}.{}", context.controller, context.position, context.index))
+		.join(format!("{}.{}.{}{}", context.controller, context.position, context.index, if context.pinned { ".p" } else { "" }))
 }
 
 /// The image directories belonging to an instance: its own, plus one per multiaction child.
@@ -374,6 +374,16 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 
 	let mut toggle_context = None;
 
+	// Removing a hidden pinned action must not clear the page action that covers its
+	// physical slot. Only clear the device when the removed action's layer is visible.
+	let clear_on_device = if layer_pinned {
+		profile
+			.page_slot(false, &context.controller, context.position as usize)
+			.is_none_or(|slot| slot.is_none())
+	} else {
+		true
+	};
+
 	let Some(slot) = profile.page_slot_mut(layer_pinned, &context.controller, context.position as usize) else {
 		return Ok(());
 	};
@@ -382,10 +392,10 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 	};
 
 	if instance.context == context {
-		let _ = crate::events::outbound::will_appear::will_disappear(instance, true).await;
+		let _ = crate::events::outbound::will_appear::will_disappear(instance, clear_on_device).await;
 		if let Some(children) = &instance.children {
 			for child in children {
-				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
+				let _ = crate::events::outbound::will_appear::will_disappear(child, clear_on_device).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 			}
 		}
@@ -395,7 +405,7 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 		let Some(children) = instance.children.as_mut() else { return Ok(()) };
 		for (index, child) in children.iter().enumerate() {
 			if child.context == context {
-				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
+				let _ = crate::events::outbound::will_appear::will_disappear(child, clear_on_device).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 				children.remove(index);
 
