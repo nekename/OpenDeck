@@ -1,4 +1,4 @@
-use crate::shared::{ActionInstance, DEVICES};
+use crate::shared::{ActionInstance, Context, DEVICES};
 use crate::store::active_profile::{ActiveProfiles, DeviceConfigs};
 
 use std::collections::HashMap;
@@ -40,34 +40,72 @@ pub async fn get_slot<'a>(context: &crate::shared::Context, locks: &'a Locks<'_>
 	let device = DEVICES.get(&context.device).ok_or_else(|| anyhow!("device not found"))?;
 
 	let profile = locks.profile_configs.get_profile(&device, context.profile)?;
-	let page = &profile.pages[profile.current];
 
-	let configured = match &context.controller[..] {
-		"Encoder" => page.encoders.get(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
-		"Infobar" => page.infobars.get(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
-		_ => page.keys.get(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
+	let configured = if context.pinned {
+		profile.page_slot(true, &context.controller, context.position as usize)
+	} else {
+		profile.get_slot(&context.controller, context.position as usize)
 	};
 
-	Ok(configured)
+	configured.ok_or_else(|| anyhow!("index out of bounds"))
 }
 
 pub async fn get_slot_mut<'a>(context: &crate::shared::Context, locks: &'a mut LocksMut<'_>) -> Result<&'a mut Option<ActionInstance>, anyhow::Error> {
 	let device = DEVICES.get(&context.device).ok_or_else(|| anyhow!("device not found"))?;
 
 	let profile = locks.profile_configs.get_profile_mut(&device, context.profile)?;
-	let page = &mut profile.pages[profile.current];
 
-	let configured = match &context.controller[..] {
-		"Encoder" => page.encoders.get_mut(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
-		"Infobar" => page.infobars.get_mut(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
-		_ => page.keys.get_mut(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
+	let configured = if context.pinned {
+		profile.page_slot_mut(true, &context.controller, context.position as usize)
+	} else {
+		profile.get_slot_mut(&context.controller, context.position as usize)
 	};
 
-	Ok(configured)
+	configured.ok_or_else(|| anyhow!("index out of bounds"))
+}
+
+pub async fn get_instance_cloned(context: &crate::shared::ActionContext, locks: &LocksMut<'_>) -> Result<Option<(ActionInstance, bool)>, anyhow::Error> {
+	let device = DEVICES.get(&context.device).ok_or_else(|| anyhow!("device not found"))?;
+	let profile = locks.profile_configs.get_profile(&device, context.profile)?;
+	let slot_context: Context = context.into();
+
+	for pinned in [false, true] {
+		let slot = profile.page_slot(pinned, &slot_context.controller, slot_context.position as usize);
+		if let Some(instance) = slot.and_then(|slot| slot.as_ref()) {
+			if instance.context == *context {
+				return Ok(Some((instance.clone(), pinned)));
+			} else if let Some(children) = &instance.children {
+				for child in children {
+					if child.context == *context {
+						return Ok(Some((child.clone(), pinned)));
+					}
+				}
+			}
+		}
+	}
+
+	Ok(None)
 }
 
 pub async fn get_instance<'a>(context: &crate::shared::ActionContext, locks: &'a Locks<'_>) -> Result<Option<&'a ActionInstance>, anyhow::Error> {
 	let slot = get_slot(&(context.into()), locks).await?;
+	if let Some(instance) = slot {
+		if instance.context == *context {
+			return Ok(Some(instance));
+		} else if let Some(children) = &instance.children {
+			for child in children {
+				if child.context == *context {
+					return Ok(Some(child));
+				}
+			}
+		}
+	}
+
+	// The effective slot may be a page action covering this pinned action. Callers that only
+	// need the instance (for example a state-change notification) can still find it here.
+	let mut pinned_context: Context = context.into();
+	pinned_context.pinned = true;
+	let slot = get_slot(&pinned_context, locks).await?;
 	if let Some(instance) = slot {
 		if instance.context == *context {
 			return Ok(Some(instance));
@@ -103,6 +141,9 @@ pub async fn mark_profile_stale(device_id: &str, locks: &mut LocksMut<'_>) -> Re
 	let device = DEVICES.get(device_id).ok_or_else(|| anyhow!("device not found"))?;
 	let profile = locks.profile_configs.get_profile_mut(&device, selected)?;
 	profile.pages[profile.current].stale = true;
+
+	// State changes can land on a pinned action, so keep that page dirty too.
+	profile.pinned.stale = true;
 	Ok(())
 }
 
@@ -111,10 +152,14 @@ pub async fn save_active_page(device_id: &str, locks: &mut LocksMut<'_>) -> Resu
 	let selected_profile = locks.device_configs.get_selected_profile(device_id)?;
 
 	let profile = locks.profile_configs.get_profile_mut(&device, selected_profile)?;
-	let page = &mut profile.pages[profile.current];
 
+	let page = &mut profile.pages[profile.current];
 	page.save()?;
 	page.stale = false;
+
+	// Editing commands address either the current page or the pinned page, so both need saving.
+	profile.pinned.save()?;
+	profile.pinned.stale = false;
 	Ok(())
 }
 

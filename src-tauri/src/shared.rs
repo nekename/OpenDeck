@@ -374,6 +374,11 @@ pub struct Context {
 	pub profile: Uuid,
 	pub controller: String,
 	pub position: u8,
+
+	/// Address the profile's pinned page rather than the current page. Actions on the pinned
+	/// page are sent to plugins with their normal context, so this only selects the layer to edit.
+	#[serde(default)]
+	pub pinned: bool,
 }
 
 /// Information about the slot and index an instance is located in.
@@ -433,6 +438,7 @@ impl From<ActionContext> for Context {
 			profile: value.profile,
 			controller: value.controller,
 			position: value.position,
+			pinned: false,
 		}
 	}
 }

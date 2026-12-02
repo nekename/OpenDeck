@@ -36,9 +36,10 @@ impl ActiveProfiles {
 		let manifest = ProfileManifest::try_from_id(&device.id, id)?;
 		let mut profile = PaginatedProfile::try_from_manifest(manifest)?;
 
-		for page in &mut profile.pages {
-			// Only ever grow these, as the profile may be shared with a device that has more of them.
-			let keys = (device.rows * device.columns + device.touchpoints) as usize;
+		// Only ever grow these, as the profile may be shared with a device that has more of them.
+		let keys = (device.rows * device.columns + device.touchpoints) as usize;
+
+		for page in std::iter::once(&mut profile.pinned).chain(profile.pages.iter_mut()) {
 			page.keys.resize(page.keys.len().max(keys), None);
 			page.encoders.resize(page.encoders.len().max(device.encoders as usize), None);
 			page.infobars.resize(page.infobars.len().max(device.infobars as usize), None);
@@ -63,8 +64,8 @@ impl ActiveProfiles {
 			plugin_exists && (plugin_unregistered || action_exists)
 		};
 
-		// Check all the pages of this profile and remove any missing actions
-		for page in &mut profile.pages {
+		// Check all the pages of this profile, including the pinned page, and remove any missing actions
+		for page in std::iter::once(&mut profile.pinned).chain(profile.pages.iter_mut()) {
 			for instance in page.raw_actions_mut() {
 				let Some(slot) = instance else {
 					continue;
@@ -82,7 +83,7 @@ impl ActiveProfiles {
 		}
 
 		// Now we need to initialise the encoders for all the actions across all pages
-		for page in &mut profile.pages {
+		for page in std::iter::once(&mut profile.pinned).chain(profile.pages.iter_mut()) {
 			for instance in page.encoders.iter_mut().flatten() {
 				if instance.action.encoder.is_none() {
 					instance.action.encoder = actions.iter().find(|a| a.uuid == *instance.action.uuid).and_then(|a| a.encoder.clone());
@@ -145,7 +146,7 @@ impl ActiveProfiles {
 		let mut actions = vec![];
 
 		for profiles in self.profiles.values() {
-			for instance in profiles.pages[profiles.current].actions() {
+			for instance in profiles.active_actions() {
 				if instance.action.plugin == plugin {
 					actions.push(instance.context.clone());
 					continue;

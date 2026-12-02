@@ -96,6 +96,31 @@ impl Page {
 		Ok(())
 	}
 
+	/// A slot on this page, by controller name and position.
+	pub fn slot(&self, controller: &str, position: usize) -> Option<&Option<ActionInstance>> {
+		match controller {
+			"Encoder" => self.encoders.get(position),
+			"Infobar" => self.infobars.get(position),
+			_ => self.keys.get(position),
+		}
+	}
+
+	pub fn slot_mut(&mut self, controller: &str, position: usize) -> Option<&mut Option<ActionInstance>> {
+		match controller {
+			"Encoder" => self.encoders.get_mut(position),
+			"Infobar" => self.infobars.get_mut(position),
+			_ => self.keys.get_mut(position),
+		}
+	}
+
+	pub fn slot_count(&self, controller: &str) -> usize {
+		match controller {
+			"Encoder" => self.encoders.len(),
+			"Infobar" => self.infobars.len(),
+			_ => self.keys.len(),
+		}
+	}
+
 	pub fn actions(&self) -> impl Iterator<Item = &ActionInstance> {
 		self.keys.iter().chain(&self.encoders).chain(&self.infobars).flatten()
 	}

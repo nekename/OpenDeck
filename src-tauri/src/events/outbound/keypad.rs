@@ -29,6 +29,7 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 		profile: selected_profile,
 		controller: "Keypad".to_owned(),
 		position: key,
+		pinned: false,
 	};
 
 	let _ = key_moved(crate::APP_HANDLE.get().unwrap(), context.clone(), true).await;
@@ -150,6 +151,7 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 		profile: selected_profile,
 		controller: "Keypad".to_owned(),
 		position: key,
+		pinned: false,
 	};
 
 	let _ = key_moved(crate::APP_HANDLE.get().unwrap(), context.clone(), false).await;

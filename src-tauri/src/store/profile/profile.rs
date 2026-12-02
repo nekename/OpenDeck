@@ -2,6 +2,7 @@ use crate::store::profile::manifest::ProfileManifest;
 use crate::store::profile::page::Page;
 use crate::store::profile::profile_base_path;
 use crate::shared;
+use crate::shared::ActionInstance;
 use anyhow::Result;
 use log::info;
 use std::fs;
@@ -184,6 +185,83 @@ impl PaginatedProfile {
 
 	pub fn get_current_page(&self) -> &Page {
 		&self.pages[self.current]
+	}
+
+	/// The slot an input should use: an action on the current page takes priority, but if the
+	/// page leaves the slot empty, the pinned action showing through in that slot receives it.
+	pub fn get_slot(&self, controller: &str, position: usize) -> Option<&Option<ActionInstance>> {
+		match self.pages[self.current].slot(controller, position) {
+			Some(slot) if slot.is_some() => Some(slot),
+			_ => self.pinned.slot(controller, position),
+		}
+	}
+
+	pub fn get_slot_mut(&mut self, controller: &str, position: usize) -> Option<&mut Option<ActionInstance>> {
+		// Work out which page owns the slot before taking a mutable borrow of either one.
+		let on_current_page = self.pages[self.current].slot(controller, position).is_some_and(Option::is_some);
+
+		if on_current_page {
+			self.pages[self.current].slot_mut(controller, position)
+		} else {
+			self.pinned.slot_mut(controller, position)
+		}
+	}
+
+	/// A slot on a specific layer, used when editing: `pinned` selects the pinned page.
+	pub fn page_slot(&self, pinned: bool, controller: &str, position: usize) -> Option<&Option<ActionInstance>> {
+		if pinned {
+			self.pinned.slot(controller, position)
+		} else {
+			self.pages[self.current].slot(controller, position)
+		}
+	}
+
+	pub fn page_slot_mut(&mut self, pinned: bool, controller: &str, position: usize) -> Option<&mut Option<ActionInstance>> {
+		if pinned {
+			self.pinned.slot_mut(controller, position)
+		} else {
+			self.pages[self.current].slot_mut(controller, position)
+		}
+	}
+
+	pub fn slot_count(&self, page: usize, controller: &str) -> usize {
+		self.pages[page].slot_count(controller).max(self.pinned.slot_count(controller))
+	}
+
+	/// Every action that is visible when `page` is showing: the page's own actions, plus any
+	/// pinned action in a slot the page leaves empty.
+	pub fn visible_actions(&self, page: usize) -> Vec<&ActionInstance> {
+		let mut actions = Vec::new();
+
+		for controller in ["Keypad", "Encoder", "Infobar"] {
+			for position in 0..self.slot_count(page, controller) {
+				let on_page = self.pages[page].slot(controller, position).and_then(|slot| slot.as_ref());
+				if let Some(instance) = on_page.or_else(|| self.pinned.slot(controller, position).and_then(|slot| slot.as_ref())) {
+					actions.push(instance);
+				}
+			}
+		}
+
+		actions
+	}
+
+	pub fn active_actions(&self) -> Vec<&ActionInstance> {
+		self.visible_actions(self.current)
+	}
+
+	/// A snapshot of what each slot shows, in a stable order, so two pages can be compared
+	/// before and after a switch.
+	pub fn visible_slots(&self, page: usize) -> Vec<Option<ActionInstance>> {
+		let mut slots = Vec::new();
+
+		for controller in ["Keypad", "Encoder", "Infobar"] {
+			for position in 0..self.slot_count(page, controller) {
+				let on_page = self.pages[page].slot(controller, position).and_then(|slot| slot.as_ref());
+				slots.push(on_page.or_else(|| self.pinned.slot(controller, position).and_then(|slot| slot.as_ref())).cloned());
+			}
+		}
+
+		slots
 	}
 
 	pub fn set_current_page(&mut self, index: usize) -> Result<&Page> {
