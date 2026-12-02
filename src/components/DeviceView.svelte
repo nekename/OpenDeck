@@ -122,6 +122,7 @@
 				source: { device: device.id, profile: profile.id, controller: oldController, position: oldPosition, pinned: sourcePinned },
 				destination: { ...context, pinned: sourcePinned },
 				retain: false,
+				swap: true,
 			});
 			if (response) await refresh();
 		}

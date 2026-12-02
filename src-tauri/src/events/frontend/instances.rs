@@ -1,10 +1,11 @@
 use super::Error;
 
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, DEVICES, config_dir};
-use crate::store::profiles::{DEVICE_CONFIGS, LocksMut, acquire_locks, acquire_locks_mut, get_instance_cloned, get_instance_mut, get_slot, get_slot_mut, save_active_page};
+use crate::store::profiles::{DEVICE_CONFIGS, LocksMut, acquire_locks_mut, get_instance_cloned, get_slot_mut, save_active_page};
 
 use crate::events::frontend::profiles::set_actions_visible;
 use crate::events::outbound::devices;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs::remove_dir_all;
 use uuid::Uuid;
@@ -112,79 +113,236 @@ fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
 		.join(format!("{}.{}.{}", context.controller, context.position, context.index))
 }
 
-#[command]
-pub async fn move_instance(source: Context, destination: Context, retain: bool) -> Result<Option<ActionInstance>, Error> {
-	if source.controller != destination.controller {
-		return Ok(None);
-	}
+/// The image directories belonging to an instance: its own, plus one per multiaction child.
+fn image_dirs(instance: &ActionInstance, from: &ActionContext, to: &ActionContext) -> Vec<(PathBuf, PathBuf)> {
+	let mut pairs = vec![(instance_images_dir(from), instance_images_dir(to))];
 
-	{
-		let locks = crate::store::profiles::acquire_locks().await;
-		let dst = crate::store::profiles::get_slot(&destination, &locks).await?;
-		if dst.is_some() {
-			return Ok(None);
+	if let Some(children) = &instance.children {
+		for index in 0..children.len() {
+			let mut from = from.clone();
+			from.index = index as u16 + 1;
+			let mut to = to.clone();
+			to.index = index as u16 + 1;
+			pairs.push((instance_images_dir(&from), instance_images_dir(&to)));
 		}
 	}
 
-	let mut locks = acquire_locks_mut().await;
-	let src = get_slot_mut(&source, &mut locks).await?;
+	pairs
+}
 
-	let Some(mut new) = src.clone() else {
-		return Ok(None);
-	};
-	new.context = ActionContext::from_context(destination.clone(), 0);
-	if let Some(children) = &mut new.children {
-		for (index, instance) in children.iter_mut().enumerate() {
-			instance.context = ActionContext::from_context(destination.clone(), index as u16 + 1);
-			for (i, state) in instance.states.iter_mut().enumerate() {
-				if !instance.action.states[i].image.is_empty() {
-					state.image = instance.action.states[i].image.clone();
-				} else {
-					state.image = instance.action.icon.clone();
-				}
-			}
-		}
-	}
-
-	let old_dir = instance_images_dir(&src.as_ref().unwrap().context);
-	let new_dir = instance_images_dir(&new.context);
-	let _ = tokio::fs::create_dir_all(&new_dir).await;
-	if let Ok(files) = old_dir.read_dir() {
-		for file in files.flatten() {
-			let _ = tokio::fs::copy(file.path(), new_dir.join(file.file_name())).await;
-		}
-	}
-	for state in new.states.iter_mut() {
-		let path = std::path::Path::new(&state.image);
-		if path.starts_with(&old_dir) {
-			state.image = new_dir.join(path.strip_prefix(&old_dir).unwrap()).to_string_lossy().into_owned();
+fn rewrite_image_paths(instance: &mut ActionInstance, from: &Path, to: &Path) {
+	for state in &mut instance.states {
+		let path = Path::new(&state.image);
+		if path.starts_with(from) {
+			state.image = to.join(path.strip_prefix(from).unwrap()).to_string_lossy().into_owned();
 		}
 
 		if let Some(image_override) = state.image_override.as_mut() {
-			let override_path = std::path::Path::new(image_override);
-			if override_path.starts_with(&old_dir) {
-				*image_override = new_dir.join(override_path.strip_prefix(&old_dir).unwrap()).to_string_lossy().into_owned();
+			let path = Path::new(image_override);
+			if path.starts_with(from) {
+				*image_override = to.join(path.strip_prefix(from).unwrap()).to_string_lossy().into_owned();
+			}
+		}
+	}
+}
+
+fn rewrite_all_image_paths(instance: &mut ActionInstance, from: &ActionContext, to: &ActionContext) {
+	let pairs = image_dirs(instance, from, to);
+	rewrite_image_paths(instance, &pairs[0].0, &pairs[0].1);
+
+	if let Some(children) = &mut instance.children {
+		for (index, child) in children.iter_mut().enumerate() {
+			if let Some((old, new)) = pairs.get(index + 1) {
+				rewrite_image_paths(child, old, new);
+			}
+		}
+	}
+}
+
+/// Copies an instance's images (and its children's images) to their new slot, then repoints
+/// the saved paths at the copies.
+async fn copy_images(instance: &mut ActionInstance, from: &ActionContext, to: &ActionContext) {
+	let pairs = image_dirs(instance, from, to);
+
+	for (old, new) in &pairs {
+		let _ = tokio::fs::create_dir_all(new).await;
+		if let Ok(files) = old.read_dir() {
+			for file in files.flatten() {
+				let _ = tokio::fs::copy(file.path(), new.join(file.file_name())).await;
 			}
 		}
 	}
 
-	let dst = get_slot_mut(&destination, &mut locks).await?;
-	*dst = Some(new.clone());
+	rewrite_all_image_paths(instance, from, to);
+}
 
-	if !retain {
-		let src = get_slot_mut(&source, &mut locks).await?;
-		if let Some(old) = src {
-			let _ = crate::events::outbound::will_appear::will_disappear(old, true).await;
-			let _ = remove_dir_all(instance_images_dir(&old.context)).await;
+/// Swaps two instances' images. Each side's files are parked while the other side moves into
+/// their place, so neither overwrites images that are still needed.
+async fn swap_images(a: &mut ActionInstance, a_from: &ActionContext, a_to: &ActionContext, b: &mut ActionInstance, b_from: &ActionContext, b_to: &ActionContext) {
+	let temp = config_dir().join("images").join(format!("swap-{}", Uuid::new_v4()));
+	let a_pairs = image_dirs(a, a_from, a_to);
+	let b_pairs = image_dirs(b, b_from, b_to);
+
+	let _ = tokio::fs::create_dir_all(&temp).await;
+
+	for (index, (from, _)) in a_pairs.iter().enumerate() {
+		let _ = tokio::fs::rename(from, temp.join(format!("a-{index}"))).await;
+	}
+	for (from, to) in &b_pairs {
+		if let Some(parent) = to.parent() {
+			let _ = tokio::fs::create_dir_all(parent).await;
 		}
-		*src = None;
+		let _ = tokio::fs::rename(from, to).await;
+	}
+	for (index, (_, to)) in a_pairs.iter().enumerate() {
+		if let Some(parent) = to.parent() {
+			let _ = tokio::fs::create_dir_all(parent).await;
+		}
+		let _ = tokio::fs::rename(temp.join(format!("a-{index}")), to).await;
 	}
 
-	let _ = crate::events::outbound::will_appear::will_appear(&new).await;
+	let _ = remove_dir_all(&temp).await;
 
-	save_active_page(&destination.device, &mut locks).await?;
+	rewrite_all_image_paths(a, a_from, a_to);
+	rewrite_all_image_paths(b, b_from, b_to);
+}
 
-	Ok(Some(new))
+fn retarget(instance: &mut ActionInstance, context: &Context) {
+	instance.context = ActionContext::from_context(context.clone(), 0);
+
+	if let Some(children) = &mut instance.children {
+		for (index, child) in children.iter_mut().enumerate() {
+			child.context = ActionContext::from_context(context.clone(), index as u16 + 1);
+		}
+	}
+}
+
+#[command]
+pub async fn move_instance(source: Context, destination: Context, retain: bool, swap: bool) -> Result<Option<ActionInstance>, Error> {
+	if source.controller != destination.controller || source.device != destination.device || source.profile != destination.profile || source.pinned != destination.pinned {
+		return Ok(None);
+	}
+
+	if source.position == destination.position {
+		return Ok(None);
+	}
+
+	let mut locks = acquire_locks_mut().await;
+	let device = DEVICES.get(&source.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", source.device)))?;
+	let profile = locks.profile_configs.get_profile_mut(&device, source.profile)?;
+
+	let Some(moving) = profile.page_slot(source.pinned, &source.controller, source.position as usize).and_then(|slot| slot.clone()) else {
+		return Ok(None);
+	};
+
+	let existing = profile.page_slot(destination.pinned, &destination.controller, destination.position as usize).and_then(|slot| slot.clone());
+
+	if existing.is_some() && !swap {
+		return Ok(None);
+	}
+
+	// A page action dropped onto a pinned slot covers the pinned action underneath it.
+	let pinned_at_destination = if destination.pinned {
+		None
+	} else {
+		profile
+			.page_slot(true, &destination.controller, destination.position as usize)
+			.and_then(|slot| slot.as_ref())
+			.cloned()
+	};
+
+	// Emptying a page slot lets the pinned action underneath it show again.
+	let pinned_at_source = if source.pinned || retain {
+		None
+	} else {
+		profile.page_slot(true, &source.controller, source.position as usize).and_then(|slot| slot.as_ref()).cloned()
+	};
+
+	let source_context = ActionContext::from_context(source.clone(), 0);
+	let destination_context = ActionContext::from_context(destination.clone(), 0);
+
+	// Physical slots are always visible; a pinned slot is only in scope when the page leaves
+	// it empty. This matters when editing pinned actions while a page still covers them.
+	let source_visible = !source.pinned || profile.page_slot(false, &source.controller, source.position as usize).is_none_or(|slot| slot.is_none());
+	let destination_visible = !destination.pinned || profile.page_slot(false, &destination.controller, destination.position as usize).is_none_or(|slot| slot.is_none());
+
+	if let Some(mut target) = existing {
+		// Swap the two actions: each keeps its own images and state, but takes the other's slot.
+		let old_source = moving.clone();
+		let old_target = target.clone();
+		let mut moving = moving;
+
+		swap_images(&mut moving, &source_context, &destination_context, &mut target, &destination_context, &source_context).await;
+		retarget(&mut moving, &destination);
+		retarget(&mut target, &source);
+
+		if let Some(slot) = profile.page_slot_mut(destination.pinned, &destination.controller, destination.position as usize) {
+			*slot = Some(moving.clone());
+		}
+		if let Some(slot) = profile.page_slot_mut(source.pinned, &source.controller, source.position as usize) {
+			*slot = Some(target.clone());
+		}
+
+		save_active_page(&source.device, &mut locks).await?;
+		drop(locks);
+
+		if source_visible {
+			set_actions_visible(std::iter::once(&old_source), false, false).await;
+		}
+		if destination_visible {
+			set_actions_visible(std::iter::once(&old_target), false, false).await;
+		}
+		if destination_visible {
+			set_actions_visible(std::iter::once(&moving), true, false).await;
+		}
+		if source_visible {
+			set_actions_visible(std::iter::once(&target), true, false).await;
+		}
+
+		return Ok(Some(moving));
+	}
+
+	let old_source = moving.clone();
+	let mut moving = moving;
+	copy_images(&mut moving, &source_context, &destination_context).await;
+	retarget(&mut moving, &destination);
+
+	if let Some(slot) = profile.page_slot_mut(destination.pinned, &destination.controller, destination.position as usize) {
+		*slot = Some(moving.clone());
+	}
+	if !retain
+		&& let Some(slot) = profile.page_slot_mut(source.pinned, &source.controller, source.position as usize)
+	{
+		*slot = None;
+	}
+
+	save_active_page(&source.device, &mut locks).await?;
+	drop(locks);
+
+	// Clear anything the source slot was showing, then move the action's files over.
+	if !retain && source_visible {
+		set_actions_visible(std::iter::once(&old_source), false, true).await;
+	}
+
+	if !retain {
+		for (old, _) in image_dirs(&moving, &source_context, &destination_context) {
+			let _ = remove_dir_all(old).await;
+		}
+	}
+
+	if let Some(old) = pinned_at_destination {
+		set_actions_visible(std::iter::once(&old), false, false).await;
+	}
+
+	if !retain && let Some(pinned) = pinned_at_source {
+		set_actions_visible(std::iter::once(&pinned), true, false).await;
+	}
+
+	if destination_visible {
+		set_actions_visible(std::iter::once(&moving), true, false).await;
+	}
+
+	Ok(Some(moving))
 }
 
 #[command]
