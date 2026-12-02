@@ -222,9 +222,79 @@ fn retarget(instance: &mut ActionInstance, context: &Context) {
 	}
 }
 
+/// Moves an action between the page and pinned layers at the same physical slot. Pinning a page
+/// action removes the page override; unpinning puts the pinned action back on the page when the
+/// page leaves that slot empty.
+async fn move_between_layers(source: Context, destination: Context, retain: bool, swap: bool) -> Result<Option<ActionInstance>, Error> {
+	if retain || swap {
+		return Ok(None);
+	}
+
+	if source.device != destination.device
+		|| source.profile != destination.profile
+		|| source.controller != destination.controller
+		|| source.position != destination.position
+		|| source.pinned == destination.pinned
+	{
+		return Ok(None);
+	}
+
+	let mut locks = acquire_locks_mut().await;
+	let device = DEVICES
+		.get(&source.device)
+		.map(|d| d.clone())
+		.ok_or_else(|| Error::new(format!("device {} not found", source.device)))?;
+	let profile = locks.profile_configs.get_profile_mut(&device, source.profile)?;
+
+	let Some(source_slot) = profile.page_slot(source.pinned, &source.controller, source.position as usize) else {
+		return Ok(None);
+	};
+	let Some(destination_slot) = profile.page_slot(destination.pinned, &destination.controller, destination.position as usize) else {
+		return Ok(None);
+	};
+	if destination_slot.is_some() {
+		return Ok(None);
+	}
+	let Some(moving) = source_slot.as_ref().cloned() else {
+		return Ok(None);
+	};
+
+	let source_context = ActionContext::from_context(source.clone(), 0);
+	let destination_context = ActionContext::from_context(destination.clone(), 0);
+	let old_source = moving.clone();
+	let mut moving = moving;
+
+	copy_images(&mut moving, &source_context, &destination_context).await;
+	retarget(&mut moving, &destination);
+
+	if let Some(slot) = profile.page_slot_mut(destination.pinned, &destination.controller, destination.position as usize) {
+		*slot = Some(moving.clone());
+	}
+	if let Some(slot) = profile.page_slot_mut(source.pinned, &source.controller, source.position as usize) {
+		*slot = None;
+	}
+
+	save_active_page(&source.device, &mut locks).await?;
+	drop(locks);
+
+	for (old, _) in image_dirs(&moving, &source_context, &destination_context) {
+		let _ = remove_dir_all(old).await;
+	}
+
+	// The action stays in the same physical slot, so only its plugin context changes.
+	set_actions_visible(std::iter::once(&old_source), false, false).await;
+	set_actions_visible(std::iter::once(&moving), true, false).await;
+
+	Ok(Some(moving))
+}
+
 #[command]
 pub async fn move_instance(source: Context, destination: Context, retain: bool, swap: bool) -> Result<Option<ActionInstance>, Error> {
-	if source.controller != destination.controller || source.device != destination.device || source.profile != destination.profile || source.pinned != destination.pinned {
+	if source.pinned != destination.pinned {
+		return move_between_layers(source, destination, retain, swap).await;
+	}
+
+	if source.controller != destination.controller || source.device != destination.device || source.profile != destination.profile {
 		return Ok(None);
 	}
 
