@@ -127,17 +127,28 @@
 		$openContextMenu = null;
 		if (!context || !slot) return;
 
-		const response = await invoke<ActionInstance | null>("move_instance", {
-			source: { ...context, pinned: context.pinned ?? false },
-			destination: { ...context, pinned: !(context.pinned ?? false) },
-			retain: false,
-			swap: false,
-		});
-		if (!response) return;
+		let response: ActionInstance | null;
+		try {
+			response = await invoke<ActionInstance | null>("move_instance", {
+				source: { ...context, pinned: context.pinned ?? false },
+				destination: { ...context, pinned: !(context.pinned ?? false) },
+				retain: false,
+				swap: false,
+			});
+		} catch (error) {
+			console.warn("Could not move the action between layers", error);
+			dispatch("notice", { message: $t(context.pinned ? "key.unpin_failed" : "key.pin_failed") });
+			return;
+		}
+
+		if (!response) {
+			dispatch("notice", { message: $t(context.pinned ? "key.unpin_failed" : "key.pin_failed") });
+			return;
+		}
 
 		$inspectedInstance = null;
 		await tick();
-		dispatch(context.pinned ? "unpinned" : "changed");
+		dispatch(context.pinned ? "unpinned" : "changed", { context: response.context });
 	}
 
 	async function clear() {

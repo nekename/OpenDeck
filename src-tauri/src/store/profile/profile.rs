@@ -216,6 +216,18 @@ impl PaginatedProfile {
 		}
 	}
 
+	/// The slot an action should be unpinned into: its old position when that is free, otherwise
+	/// the first empty slot for the controller. Relocating preserves the page action in the old
+	/// slot instead of overwriting it.
+	pub fn empty_page_slot(&self, controller: &str, preferred: usize) -> Option<usize> {
+		if self.page_slot(false, controller, preferred).is_some_and(|slot| slot.is_none()) {
+			return Some(preferred);
+		}
+
+		let count = self.pages[self.current].slot_count(controller);
+		(0..count).find(|position| self.page_slot(false, controller, *position).is_some_and(|slot| slot.is_none()))
+	}
+
 	/// A slot on a specific layer, used when editing: `pinned` selects the pinned page.
 	pub fn page_slot(&self, pinned: bool, controller: &str, position: usize) -> Option<&Option<ActionInstance>> {
 		if pinned {

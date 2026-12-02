@@ -108,21 +108,21 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 	Ok(slot_clone)
 }
 
-fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
-	config_dir().join("images").join(&context.device).join(&context.profile.to_string()).join(format!(
-		"{}.{}.{}{}",
-		context.controller,
-		context.position,
-		context.index,
-		if context.pinned { ".p" } else { "" }
-	))
+fn instance_images_dir_at(root: &Path, context: &ActionContext) -> PathBuf {
+	root.join(&context.device)
+		.join(&context.profile.to_string())
+		.join(format!("{}.{}.{}{}", context.controller, context.position, context.index, if context.pinned { ".p" } else { "" }))
+}
+
+fn instance_images_dir(context: &ActionContext) -> PathBuf {
+	instance_images_dir_at(&config_dir().join("images"), context)
 }
 
 /// The image directories belonging to an instance: its own, plus one per multiaction child.
 /// Child contexts keep their original index when a sibling is removed, so use that index rather
 /// than the child's position in the list.
-fn image_dirs(instance: &ActionInstance, from: &ActionContext, to: &ActionContext) -> Vec<(PathBuf, PathBuf)> {
-	let mut pairs = vec![(instance_images_dir(from), instance_images_dir(to))];
+fn image_dirs_at(instance: &ActionInstance, from: &ActionContext, to: &ActionContext, root: &Path) -> Vec<(PathBuf, PathBuf)> {
+	let mut pairs = vec![(instance_images_dir_at(root, from), instance_images_dir_at(root, to))];
 
 	if let Some(children) = &instance.children {
 		for child in children {
@@ -130,11 +130,15 @@ fn image_dirs(instance: &ActionInstance, from: &ActionContext, to: &ActionContex
 			from.index = child.context.index;
 			let mut to = to.clone();
 			to.index = child.context.index;
-			pairs.push((instance_images_dir(&from), instance_images_dir(&to)));
+			pairs.push((instance_images_dir_at(root, &from), instance_images_dir_at(root, &to)));
 		}
 	}
 
 	pairs
+}
+
+fn image_dirs(instance: &ActionInstance, from: &ActionContext, to: &ActionContext) -> Vec<(PathBuf, PathBuf)> {
+	image_dirs_at(instance, from, to, &config_dir().join("images"))
 }
 
 fn rewrite_image_paths(instance: &mut ActionInstance, from: &Path, to: &Path) {
@@ -153,8 +157,8 @@ fn rewrite_image_paths(instance: &mut ActionInstance, from: &Path, to: &Path) {
 	}
 }
 
-fn rewrite_all_image_paths(instance: &mut ActionInstance, from: &ActionContext, to: &ActionContext) {
-	rewrite_image_paths(instance, &instance_images_dir(from), &instance_images_dir(to));
+fn rewrite_all_image_paths_at(instance: &mut ActionInstance, from: &ActionContext, to: &ActionContext, root: &Path) {
+	rewrite_image_paths(instance, &instance_images_dir_at(root, from), &instance_images_dir_at(root, to));
 
 	if let Some(children) = &mut instance.children {
 		for child in children {
@@ -162,9 +166,13 @@ fn rewrite_all_image_paths(instance: &mut ActionInstance, from: &ActionContext, 
 			from.index = child.context.index;
 			let mut to = to.clone();
 			to.index = child.context.index;
-			rewrite_image_paths(child, &instance_images_dir(&from), &instance_images_dir(&to));
+			rewrite_image_paths(child, &instance_images_dir_at(root, &from), &instance_images_dir_at(root, &to));
 		}
 	}
+}
+
+fn rewrite_all_image_paths(instance: &mut ActionInstance, from: &ActionContext, to: &ActionContext) {
+	rewrite_all_image_paths_at(instance, from, to, &config_dir().join("images"));
 }
 
 /// Copies an instance's images (and its children's images) to their new slot, then repoints
@@ -225,20 +233,18 @@ fn retarget(instance: &mut ActionInstance, context: &Context) {
 	}
 }
 
-/// Moves an action between the page and pinned layers at the same physical slot. Pinning a page
-/// action removes the page override; unpinning puts the pinned action back on the page when the
-/// page leaves that slot empty.
-async fn move_between_layers(source: Context, destination: Context, retain: bool, swap: bool) -> Result<Option<ActionInstance>, Error> {
+/// Moves an action between the page and pinned layers. Pinning keeps the physical slot; unpinning
+/// prefers the old slot and otherwise relocates to an empty slot so the page action is preserved.
+async fn move_between_layers(source: Context, mut destination: Context, retain: bool, swap: bool) -> Result<Option<ActionInstance>, Error> {
 	if retain || swap {
 		return Ok(None);
 	}
 
-	if source.device != destination.device
-		|| source.profile != destination.profile
-		|| source.controller != destination.controller
-		|| source.position != destination.position
-		|| source.pinned == destination.pinned
-	{
+	if source.device != destination.device || source.profile != destination.profile || source.controller != destination.controller || source.pinned == destination.pinned {
+		return Ok(None);
+	}
+
+	if !source.pinned && source.position != destination.position {
 		return Ok(None);
 	}
 
@@ -250,17 +256,25 @@ async fn move_between_layers(source: Context, destination: Context, retain: bool
 	let profile = locks.profile_configs.get_profile_mut(&device, source.profile)?;
 
 	let Some(source_slot) = profile.page_slot(source.pinned, &source.controller, source.position as usize) else {
-		return Ok(None);
+		return Err(Error::new("That action is no longer in this slot".to_owned()));
 	};
-	let Some(destination_slot) = profile.page_slot(destination.pinned, &destination.controller, destination.position as usize) else {
-		return Ok(None);
-	};
-	if destination_slot.is_some() {
-		return Ok(None);
-	}
 	let Some(moving) = source_slot.as_ref().cloned() else {
-		return Ok(None);
+		return Err(Error::new("That action is no longer in this slot".to_owned()));
 	};
+
+	if !source.pinned {
+		let Some(destination_slot) = profile.page_slot(true, &destination.controller, destination.position as usize) else {
+			return Err(Error::new("The pinned layer does not have that slot".to_owned()));
+		};
+		if destination_slot.is_some() {
+			return Err(Error::new("The pinned layer already has an action in that slot".to_owned()));
+		}
+	} else {
+		let position = profile
+			.empty_page_slot(&destination.controller, source.position as usize)
+			.ok_or_else(|| Error::new(format!("No empty {} slot on the current page", destination.controller)))?;
+		destination.position = position as u8;
+	}
 
 	let source_context = ActionContext::from_context(source.clone(), 0);
 	let destination_context = ActionContext::from_context(destination.clone(), 0);
@@ -423,6 +437,12 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool, 
 	Ok(Some(moving))
 }
 
+/// A child removal only clears the physical key when it was the last child. Otherwise the
+/// remaining siblings still need the key to stay drawn.
+fn child_removal_clears_device(clear_on_device: bool, child_count: usize) -> bool {
+	clear_on_device && child_count == 1
+}
+
 #[command]
 pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
@@ -485,7 +505,7 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 				// The parent still occupies this physical slot while siblings remain, so removing
 				// one child must not clear the slot image. The last child has nothing left to
 				// redraw the key with.
-				let _ = crate::events::outbound::will_appear::will_disappear(child, clear_on_device && children.len() == 1).await;
+				let _ = crate::events::outbound::will_appear::will_disappear(child, child_removal_clears_device(clear_on_device, children.len())).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 				children.remove(index);
 
@@ -677,4 +697,110 @@ pub async fn key_moved(app: &AppHandle, context: Context, pressed: bool) -> Resu
 	let window = app.get_webview_window("main").unwrap();
 	window.emit("key_moved", KeyMovedEvent { context, pressed })?;
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::shared::{Action, ActionState};
+
+	fn test_action() -> Action {
+		Action {
+			name: "Test action".to_owned(),
+			uuid: "test.action".to_owned(),
+			plugin: String::new(),
+			tooltip: String::new(),
+			icon: String::new(),
+			disable_automatic_states: false,
+			visible_in_action_list: true,
+			supported_in_multi_actions: true,
+			property_inspector: String::new(),
+			controllers: vec!["Keypad".to_owned()],
+			encoder: None,
+			states: vec![ActionState::default()],
+		}
+	}
+
+	fn test_instance(context: ActionContext, image: String) -> ActionInstance {
+		ActionInstance {
+			id: Uuid::new_v4(),
+			action: test_action(),
+			context,
+			states: vec![ActionState { image, ..Default::default() }],
+			current_state: 0,
+			settings: serde_json::json!({}),
+			children: None,
+		}
+	}
+
+	fn test_context(profile: Uuid, pinned: bool, position: u8, index: u16) -> ActionContext {
+		ActionContext {
+			device: "test-device".to_owned(),
+			profile,
+			controller: "Keypad".to_owned(),
+			position,
+			index,
+			pinned,
+		}
+	}
+
+	#[test]
+	fn image_dirs_follow_child_context_indexes() {
+		let profile = Uuid::new_v4();
+		let from = test_context(profile, false, 0, 0);
+		let to = test_context(profile, true, 0, 0);
+		let child_one = test_instance(test_context(profile, false, 0, 1), String::new());
+		let child_three = test_instance(test_context(profile, false, 0, 3), String::new());
+		let parent = ActionInstance {
+			children: Some(vec![child_one, child_three]),
+			..test_instance(from.clone(), String::new())
+		};
+
+		let root = PathBuf::from("test-images");
+		let pairs = image_dirs_at(&parent, &from, &to, &root);
+		let source_names: Vec<_> = pairs.iter().map(|(source, _)| source.file_name().unwrap().to_string_lossy().into_owned()).collect();
+		let destination_names: Vec<_> = pairs.iter().map(|(_, destination)| destination.file_name().unwrap().to_string_lossy().into_owned()).collect();
+
+		assert_eq!(source_names, ["Keypad.0.0", "Keypad.0.1", "Keypad.0.3"]);
+		assert_eq!(destination_names, ["Keypad.0.0.p", "Keypad.0.1.p", "Keypad.0.3.p"]);
+	}
+
+	#[test]
+	fn image_paths_follow_child_context_indexes_after_a_child_is_removed() {
+		let profile = Uuid::new_v4();
+		let from = test_context(profile, false, 0, 0);
+		let to = test_context(profile, true, 0, 0);
+		let child_one = test_context(profile, false, 0, 1);
+		let child_three = test_context(profile, false, 0, 3);
+
+		let root = PathBuf::from("test-images");
+		let child_one_image = instance_images_dir_at(&root, &child_one).join("one.png");
+		let child_three_image = instance_images_dir_at(&root, &child_three).join("three.png");
+		let mut parent = ActionInstance {
+			children: Some(vec![
+				test_instance(child_one.clone(), child_one_image.to_string_lossy().into_owned()),
+				test_instance(child_three.clone(), child_three_image.to_string_lossy().into_owned()),
+			]),
+			..test_instance(from.clone(), instance_images_dir_at(&root, &from).join("parent.png").to_string_lossy().into_owned())
+		};
+
+		rewrite_all_image_paths_at(&mut parent, &from, &to, &root);
+
+		let children = parent.children.as_ref().unwrap();
+		assert_eq!(
+			PathBuf::from(&children[0].states[0].image),
+			instance_images_dir_at(&root, &test_context(profile, true, 0, 1)).join("one.png")
+		);
+		assert_eq!(
+			PathBuf::from(&children[1].states[0].image),
+			instance_images_dir_at(&root, &test_context(profile, true, 0, 3)).join("three.png")
+		);
+	}
+
+	#[test]
+	fn removing_a_child_clears_only_when_it_is_the_last_one() {
+		assert!(child_removal_clears_device(true, 1));
+		assert!(!child_removal_clears_device(true, 2));
+		assert!(!child_removal_clears_device(false, 1));
+	}
 }

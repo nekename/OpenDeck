@@ -65,9 +65,19 @@
 		profile = await invoke<ProfileView>("get_selected_profile", { device: device.id });
 	}
 
-	async function refreshAfterUnpin() {
+	let notice = "";
+	let noticeTimeout: ReturnType<typeof setTimeout> | undefined;
+
+	async function refreshAfterUnpin(event: CustomEvent<{ context?: string }>) {
 		editingPinned = false;
 		await refresh();
+		if (event.detail?.context) $inspectedInstance = event.detail.context;
+	}
+
+	function showNotice(event: CustomEvent<{ message: string }>) {
+		notice = event.detail.message;
+		if (noticeTimeout) clearTimeout(noticeTimeout);
+		noticeTimeout = setTimeout(() => (notice = ""), 5000);
 	}
 
 	async function switchPage(index: number) {
@@ -284,6 +294,15 @@
 			on:click={removePage}>−</button
 		>
 	</div>
+	{#if notice}
+		<p
+			role="status"
+			aria-live="polite"
+			class="mx-auto mt-2 max-w-xl rounded-md bg-neutral-800 px-3 py-1.5 text-center text-sm text-amber-300"
+		>
+			{notice}
+		</p>
+	{/if}
 	<div
 		class="flex flex-col justify-center grow px-16 py-6 overflow-auto"
 		class:items-center={device.columns <= 9}
@@ -312,6 +331,7 @@
 							on:dragstart={(event) => handleDragStart(event, "Keypad", r * device.columns + c, slots.Keypad[r * device.columns + c]?.pinned ?? false)}
 							on:changed={refresh}
 							on:unpinned={refreshAfterUnpin}
+							on:notice={showNotice}
 							{handlePaste}
 							size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 							label="{$t('device_view.key')} {String.fromCharCode(65 + r)}{c + 1}"
@@ -332,6 +352,7 @@
 					on:dragstart={(event) => handleDragStart(event, "Encoder", i, slots.Encoder[i]?.pinned ?? false)}
 					on:changed={refresh}
 					on:unpinned={refreshAfterUnpin}
+					on:notice={showNotice}
 					{handlePaste}
 					size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 					label="{$t('device_view.encoder')} {i + 1}"
@@ -354,6 +375,7 @@
 								on:dragstart={(event) => handleDragStart(event, "Infobar", j, slots.Infobar[j]?.pinned ?? false)}
 								on:changed={refresh}
 								on:unpinned={refreshAfterUnpin}
+								on:notice={showNotice}
 								{handlePaste}
 								size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 								width={248}
@@ -370,6 +392,7 @@
 					on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i, slots.Keypad[device.rows * device.columns + i]?.pinned ?? false)}
 					on:changed={refresh}
 					on:unpinned={refreshAfterUnpin}
+					on:notice={showNotice}
 					{handlePaste}
 					size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 					isTouchPoint
