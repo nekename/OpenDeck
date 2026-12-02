@@ -34,6 +34,8 @@
 	"key.delete": "Entfernen",
 	"key.edit": "Bearbeiten",
 	"key.paste": "Einfügen",
+	"key.pin": "Anheften",
+	"key.unpin": "Lösen",
 	"no_devices_detected.check_connection": "Stelle sicher, dass deine Geräte ordnungsgemäß verbunden sind und du Zugriff darauf hast.",
 	"no_devices_detected.check_udev": "Stelle sicher, dass du die korrekten udev-Subsystemregeln installiert hast.",
 	"no_devices_detected.install_plugin": "Du musst möglicherweise ein Plugin installieren, das Unterstützung für dein Gerät hinzufügt.",

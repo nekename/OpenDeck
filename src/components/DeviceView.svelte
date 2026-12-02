@@ -65,6 +65,11 @@
 		profile = await invoke<ProfileView>("get_selected_profile", { device: device.id });
 	}
 
+	async function refreshAfterUnpin() {
+		editingPinned = false;
+		await refresh();
+	}
+
 	async function switchPage(index: number) {
 		editingPinned = false;
 		if (index === profile.current_page_number) return;
@@ -306,6 +311,7 @@
 							on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
 							on:dragstart={(event) => handleDragStart(event, "Keypad", r * device.columns + c, slots.Keypad[r * device.columns + c]?.pinned ?? false)}
 							on:changed={refresh}
+							on:unpinned={refreshAfterUnpin}
 							{handlePaste}
 							size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 							label="{$t('device_view.key')} {String.fromCharCode(65 + r)}{c + 1}"

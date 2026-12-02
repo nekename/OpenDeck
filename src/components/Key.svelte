@@ -123,6 +123,23 @@
 		$inspectedInstance = `${context.device}.${context.profile}.${context.controller}.${context.position}.0${context.pinned ? ".p" : ""}`;
 	}
 
+	async function togglePinned() {
+		$openContextMenu = null;
+		if (!context || !slot) return;
+
+		const response = await invoke<ActionInstance | null>("move_instance", {
+			source: { ...context, pinned: context.pinned ?? false },
+			destination: { ...context, pinned: !(context.pinned ?? false) },
+			retain: false,
+			swap: false,
+		});
+		if (!response) return;
+
+		$inspectedInstance = null;
+		await tick();
+		dispatch(context.pinned ? "unpinned" : "changed");
+	}
+
 	async function clear() {
 		$openContextMenu = null;
 		if (!slot) return;
@@ -258,6 +275,10 @@
 			<button class="flex flex-row items-center w-full p-2 hover:bg-neutral-600 transition-colors cursor-pointer" on:click|stopPropagation={copy}>
 				<Copy size="18" class="text-neutral-300" />
 				<span class="ml-2">{$t("key.copy")}</span>
+			</button>
+			<button class="flex flex-row items-center w-full p-2 hover:bg-neutral-600 transition-colors cursor-pointer" on:click|stopPropagation={togglePinned}>
+				<span class="w-[18px] text-center" aria-hidden="true">📌</span>
+				<span class="ml-2">{$t(context?.pinned ? "key.unpin" : "key.pin")}</span>
 			</button>
 			<button class="flex flex-row items-center w-full p-2 hover:bg-neutral-600 transition-colors rounded-b-lg cursor-pointer" on:click|stopPropagation={clear}>
 				<Trash size="18" class="text-red-400" />

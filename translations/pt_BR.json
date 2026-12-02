@@ -34,6 +34,8 @@
 	"key.delete": "Apagar",
 	"key.edit": "Editar",
 	"key.paste": "Colar",
+	"key.pin": "Fixar",
+	"key.unpin": "Desafixar",
 	"no_devices_detected.check_connection": "Verifique se seus dispositivos estão conectados corretamente e se você tem permissão para acessá-los.",
 	"no_devices_detected.check_udev": "Verifique se as regras do subsistema udev estão instaladas corretamente.",
 	"no_devices_detected.install_plugin": "Talvez você precise instalar um plugin que adicione suporte ao seu dispositivo.",

@@ -34,6 +34,8 @@
 	"key.delete": "Ta bort",
 	"key.edit": "Redigera",
 	"key.paste": "Klistra in",
+	"key.pin": "Fäst",
+	"key.unpin": "Lossa",
 	"no_devices_detected.check_connection": "Kontrollera att dina enheter är korrekt anslutna och att du har behörighet att komma åt dem.",
 	"no_devices_detected.check_udev": "Kontrollera att rätt regler för udev-undersystemet är installerade.",
 	"no_devices_detected.install_plugin": "Du kan behöva installera ett plugin som lägger till stöd för din enhet.",
