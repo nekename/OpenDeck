@@ -1,8 +1,8 @@
+use crate::shared;
+use crate::shared::ActionInstance;
 use crate::store::profile::manifest::ProfileManifest;
 use crate::store::profile::page::Page;
 use crate::store::profile::profile_base_path;
-use crate::shared;
-use crate::shared::ActionInstance;
 use anyhow::Result;
 use log::info;
 use std::fs;

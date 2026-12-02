@@ -21,7 +21,10 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 	}
 
 	let mut locks = acquire_locks_mut().await;
-	let device = DEVICES.get(&context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
+	let device = DEVICES
+		.get(&context.device)
+		.map(|d| d.clone())
+		.ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
 	let profile = locks.profile_configs.get_profile_mut(&device, context.profile)?;
 
 	// Dropping an action onto a slot that is currently showing a pinned action replaces that
@@ -106,11 +109,13 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 }
 
 fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
-	config_dir()
-		.join("images")
-		.join(&context.device)
-		.join(&context.profile.to_string())
-		.join(format!("{}.{}.{}{}", context.controller, context.position, context.index, if context.pinned { ".p" } else { "" }))
+	config_dir().join("images").join(&context.device).join(&context.profile.to_string()).join(format!(
+		"{}.{}.{}{}",
+		context.controller,
+		context.position,
+		context.index,
+		if context.pinned { ".p" } else { "" }
+	))
 }
 
 /// The image directories belonging to an instance: its own, plus one per multiaction child.
@@ -228,14 +233,19 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool, 
 	}
 
 	let mut locks = acquire_locks_mut().await;
-	let device = DEVICES.get(&source.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", source.device)))?;
+	let device = DEVICES
+		.get(&source.device)
+		.map(|d| d.clone())
+		.ok_or_else(|| Error::new(format!("device {} not found", source.device)))?;
 	let profile = locks.profile_configs.get_profile_mut(&device, source.profile)?;
 
 	let Some(moving) = profile.page_slot(source.pinned, &source.controller, source.position as usize).and_then(|slot| slot.clone()) else {
 		return Ok(None);
 	};
 
-	let existing = profile.page_slot(destination.pinned, &destination.controller, destination.position as usize).and_then(|slot| slot.clone());
+	let existing = profile
+		.page_slot(destination.pinned, &destination.controller, destination.position as usize)
+		.and_then(|slot| slot.clone());
 
 	if existing.is_some() && !swap {
 		return Ok(None);
@@ -245,10 +255,7 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool, 
 	let pinned_at_destination = if destination.pinned {
 		None
 	} else {
-		profile
-			.page_slot(true, &destination.controller, destination.position as usize)
-			.and_then(|slot| slot.as_ref())
-			.cloned()
+		profile.page_slot(true, &destination.controller, destination.position as usize).and_then(|slot| slot.as_ref()).cloned()
 	};
 
 	// Emptying a page slot lets the pinned action underneath it show again.
@@ -310,9 +317,7 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool, 
 	if let Some(slot) = profile.page_slot_mut(destination.pinned, &destination.controller, destination.position as usize) {
 		*slot = Some(moving.clone());
 	}
-	if !retain
-		&& let Some(slot) = profile.page_slot_mut(source.pinned, &source.controller, source.position as usize)
-	{
+	if !retain && let Some(slot) = profile.page_slot_mut(source.pinned, &source.controller, source.position as usize) {
 		*slot = None;
 	}
 
@@ -348,12 +353,13 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool, 
 #[command]
 pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
-	let device = DEVICES.get(&context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
+	let device = DEVICES
+		.get(&context.device)
+		.map(|d| d.clone())
+		.ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
 	let profile = locks.profile_configs.get_profile_mut(&device, context.profile)?;
 
-	let holds = |instance: &ActionInstance| {
-		instance.context == context || instance.children.as_ref().is_some_and(|children| children.iter().any(|child| child.context == context))
-	};
+	let holds = |instance: &ActionInstance| instance.context == context || instance.children.as_ref().is_some_and(|children| children.iter().any(|child| child.context == context));
 
 	let page_action = profile.page_slot(false, &context.controller, context.position as usize).and_then(|slot| slot.as_ref());
 	let page_holds = page_action.is_some_and(|instance| holds(instance));
@@ -377,9 +383,7 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 	// Removing a hidden pinned action must not clear the page action that covers its
 	// physical slot. Only clear the device when the removed action's layer is visible.
 	let clear_on_device = if layer_pinned {
-		profile
-			.page_slot(false, &context.controller, context.position as usize)
-			.is_none_or(|slot| slot.is_none())
+		profile.page_slot(false, &context.controller, context.position as usize).is_none_or(|slot| slot.is_none())
 	} else {
 		true
 	};
@@ -437,15 +441,8 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 	}
 
 	// Removing the page action that covered a pinned action brings the pinned action back.
-	let revealed = if !layer_pinned
-		&& profile
-			.page_slot(false, &context.controller, context.position as usize)
-			.is_none_or(|slot| slot.is_none())
-	{
-		profile
-			.page_slot(true, &context.controller, context.position as usize)
-			.and_then(|slot| slot.as_ref())
-			.cloned()
+	let revealed = if !layer_pinned && profile.page_slot(false, &context.controller, context.position as usize).is_none_or(|slot| slot.is_none()) {
+		profile.page_slot(true, &context.controller, context.position as usize).and_then(|slot| slot.as_ref()).cloned()
 	} else {
 		None
 	};
@@ -498,7 +495,10 @@ fn find_instance_mut<'a>(slot: &'a mut Option<ActionInstance>, context: &ActionC
 #[command]
 pub async fn set_state(context: ActionContext, index: u16, state: ActionState, pinned: bool) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
-	let device = DEVICES.get(&context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
+	let device = DEVICES
+		.get(&context.device)
+		.map(|d| d.clone())
+		.ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
 	let profile = locks.profile_configs.get_profile_mut(&device, context.profile)?;
 
 	let Some(slot) = profile.page_slot_mut(pinned, &context.controller, context.position as usize) else {
@@ -517,7 +517,10 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState, p
 #[command]
 pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_ms: u64, pinned: bool) -> Result<serde_json::Value, Error> {
 	let mut locks = acquire_locks_mut().await;
-	let device = DEVICES.get(&parent_context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", parent_context.device)))?;
+	let device = DEVICES
+		.get(&parent_context.device)
+		.map(|d| d.clone())
+		.ok_or_else(|| Error::new(format!("device {} not found", parent_context.device)))?;
 	let profile = locks.profile_configs.get_profile_mut(&device, parent_context.profile)?;
 
 	let Some(parent) = profile.page_slot_mut(pinned, &parent_context.controller, parent_context.position as usize) else {

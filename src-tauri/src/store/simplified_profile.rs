@@ -38,12 +38,7 @@ impl std::str::FromStr for DiskActionContext {
 		let position = u8::from_str(segments[1 + offset])?;
 		let index = u16::from_str(segments[2 + offset])?;
 		let pinned = segments.get(offset + 3).is_some_and(|segment| *segment == "p");
-		Ok(Self {
-			controller,
-			position,
-			index,
-			pinned,
-		})
+		Ok(Self { controller, position, index, pinned })
 	}
 }
 

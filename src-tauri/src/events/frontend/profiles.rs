@@ -160,9 +160,7 @@ async fn transition_slots(old: Vec<VisibleSlot>, new: Vec<VisibleSlot>) {
 		let old = old.get(index);
 		let new = new.get(index);
 
-		let same_slot = old
-			.zip(new)
-			.is_some_and(|(old, new)| old.controller == new.controller && old.position == new.position);
+		let same_slot = old.zip(new).is_some_and(|(old, new)| old.controller == new.controller && old.position == new.position);
 
 		if same_slot {
 			let old = old.and_then(|slot| slot.instance.as_ref());
