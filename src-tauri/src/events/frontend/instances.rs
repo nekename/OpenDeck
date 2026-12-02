@@ -119,15 +119,17 @@ fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
 }
 
 /// The image directories belonging to an instance: its own, plus one per multiaction child.
+/// Child contexts keep their original index when a sibling is removed, so use that index rather
+/// than the child's position in the list.
 fn image_dirs(instance: &ActionInstance, from: &ActionContext, to: &ActionContext) -> Vec<(PathBuf, PathBuf)> {
 	let mut pairs = vec![(instance_images_dir(from), instance_images_dir(to))];
 
 	if let Some(children) = &instance.children {
-		for index in 0..children.len() {
+		for child in children {
 			let mut from = from.clone();
-			from.index = index as u16 + 1;
+			from.index = child.context.index;
 			let mut to = to.clone();
-			to.index = index as u16 + 1;
+			to.index = child.context.index;
 			pairs.push((instance_images_dir(&from), instance_images_dir(&to)));
 		}
 	}
@@ -152,14 +154,15 @@ fn rewrite_image_paths(instance: &mut ActionInstance, from: &Path, to: &Path) {
 }
 
 fn rewrite_all_image_paths(instance: &mut ActionInstance, from: &ActionContext, to: &ActionContext) {
-	let pairs = image_dirs(instance, from, to);
-	rewrite_image_paths(instance, &pairs[0].0, &pairs[0].1);
+	rewrite_image_paths(instance, &instance_images_dir(from), &instance_images_dir(to));
 
 	if let Some(children) = &mut instance.children {
-		for (index, child) in children.iter_mut().enumerate() {
-			if let Some((old, new)) = pairs.get(index + 1) {
-				rewrite_image_paths(child, old, new);
-			}
+		for child in children {
+			let mut from = from.clone();
+			from.index = child.context.index;
+			let mut to = to.clone();
+			to.index = child.context.index;
+			rewrite_image_paths(child, &instance_images_dir(&from), &instance_images_dir(&to));
 		}
 	}
 }
@@ -479,9 +482,10 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 		let Some(children) = instance.children.as_mut() else { return Ok(()) };
 		for (index, child) in children.iter().enumerate() {
 			if child.context == context {
-				// The parent still occupies this physical slot, so removing one child must not
-				// clear the slot image.
-				let _ = crate::events::outbound::will_appear::will_disappear(child, false).await;
+				// The parent still occupies this physical slot while siblings remain, so removing
+				// one child must not clear the slot image. The last child has nothing left to
+				// redraw the key with.
+				let _ = crate::events::outbound::will_appear::will_disappear(child, clear_on_device && children.len() == 1).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 				children.remove(index);
 
