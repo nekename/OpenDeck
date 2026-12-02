@@ -331,6 +331,7 @@
 					on:drop={(event) => handleDrop(event, "Encoder", i)}
 					on:dragstart={(event) => handleDragStart(event, "Encoder", i, slots.Encoder[i]?.pinned ?? false)}
 					on:changed={refresh}
+					on:unpinned={refreshAfterUnpin}
 					{handlePaste}
 					size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 					label="{$t('device_view.encoder')} {i + 1}"
@@ -352,6 +353,7 @@
 								on:drop={(event) => handleDrop(event, "Infobar", j)}
 								on:dragstart={(event) => handleDragStart(event, "Infobar", j, slots.Infobar[j]?.pinned ?? false)}
 								on:changed={refresh}
+								on:unpinned={refreshAfterUnpin}
 								{handlePaste}
 								size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 								width={248}
@@ -367,6 +369,7 @@
 					on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}
 					on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i, slots.Keypad[device.rows * device.columns + i]?.pinned ?? false)}
 					on:changed={refresh}
+					on:unpinned={refreshAfterUnpin}
 					{handlePaste}
 					size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
 					isTouchPoint
