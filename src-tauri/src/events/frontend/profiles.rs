@@ -128,7 +128,7 @@ async fn set_visible(instance: &ActionInstance, visible: bool) {
 }
 
 /// Notifies every action on a page, including multiaction children, all at once.
-async fn set_page_visible(page: &Page, visible: bool) {
+pub(crate) async fn set_page_visible(page: &Page, visible: bool) {
 	let mut notifications = Vec::new();
 
 	for instance in page.actions() {
