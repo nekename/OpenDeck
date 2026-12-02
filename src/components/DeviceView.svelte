@@ -34,7 +34,9 @@
 				views.push({ action: pageAction, pinned: editingPinned });
 			} else {
 				const pinnedAction = pinnedSlots[i] ?? null;
-				views.push({ action: pinnedAction, pinned: !editingPinned && pinnedAction != null });
+				// An empty slot on the pinned tab is still the pinned layer, so paste and selection
+				// address it with a pinned context.
+				views.push({ action: pinnedAction, pinned: editingPinned || pinnedAction != null });
 			}
 		}
 
