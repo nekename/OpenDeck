@@ -33,7 +33,7 @@ impl std::str::FromStr for DiskActionContext {
 	fn from_str(s: &str) -> Result<Self, Self::Err> {
 		let segments: Vec<&str> = s.split('.').collect();
 		// Older paths are 3 segments; exported or absolute paths add device and profile.
-		let offset = if segments.len() >= 5 { segments.len() - 3 } else { 0 };
+		let offset = if segments.len() >= 5 { 2 } else { 0 };
 		let controller = segments[offset].to_owned();
 		let position = u8::from_str(segments[1 + offset])?;
 		let index = u16::from_str(segments[2 + offset])?;
