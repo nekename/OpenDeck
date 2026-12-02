@@ -252,12 +252,15 @@
 			>
 		{/each}
 		<button
-			class="min-w-8 rounded-md bg-neutral-800 px-2 py-1 text-sm font-medium hover:bg-neutral-700"
+			role="tab"
+			aria-selected={editingPinned}
+			class="min-w-8 rounded-md px-2 py-1 text-sm font-medium transition-colors"
 			class:bg-blue-600={editingPinned}
 			class:text-white={editingPinned}
+			class:bg-neutral-700={!editingPinned}
+			class:hover:bg-neutral-600={!editingPinned}
 			title="Pinned actions"
 			aria-label="Pinned actions"
-			aria-pressed={editingPinned}
 			on:click={() => (editingPinned = true)}>📌</button
 		>
 		<button
