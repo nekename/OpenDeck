@@ -1,6 +1,7 @@
 use super::Error;
 
 use crate::shared::{ActionInstance, DEVICES, ProfileEntry, ProfileView};
+use crate::store::profile::profile::VisibleSlot;
 use crate::store::profiles::acquire_locks_mut;
 
 use crate::events::outbound::{devices, will_appear};
@@ -151,27 +152,45 @@ pub(crate) async fn set_actions_visible<'a>(instances: impl IntoIterator<Item = 
 
 /// Applies a page switch by comparing the two pages slot by slot, so pinned actions that remain
 /// in scope are left running rather than being restarted.
-async fn transition_slots(old: Vec<Option<ActionInstance>>, new: Vec<Option<ActionInstance>>) {
-	// Pages can have different slot counts (for example after a device layout change); compare
-	// every slot rather than stopping at the shorter vector, or disappearing/appearing actions
-	// beyond its length are never sent to their plugins.
+async fn transition_slots(old: Vec<VisibleSlot>, new: Vec<VisibleSlot>) {
+	// Pages can have different slot counts and controller widths (for example after a device
+	// layout change), so compare the controller and position rather than a flat index.
 	let length = old.len().max(new.len());
 	for index in 0..length {
-		let old = old.get(index).and_then(|slot| slot.as_ref());
-		let new = new.get(index).and_then(|slot| slot.as_ref());
+		let old = old.get(index);
+		let new = new.get(index);
 
-		// The same action (normally a pinned action showing through both pages) stays in scope.
-		if old.map(|instance| instance.id) == new.map(|instance| instance.id) {
-			continue;
-		}
+		let same_slot = old
+			.zip(new)
+			.is_some_and(|(old, new)| old.controller == new.controller && old.position == new.position);
 
-		if let Some(instance) = old {
-			// Clear the slot if nothing is taking it over; a replacement redraws it anyway.
-			set_actions_visible(std::iter::once(instance), false, new.is_none()).await;
-		}
+		if same_slot {
+			let old = old.and_then(|slot| slot.instance.as_ref());
+			let new = new.and_then(|slot| slot.instance.as_ref());
 
-		if let Some(instance) = new {
-			set_actions_visible(std::iter::once(instance), true, false).await;
+			// The same action (normally a pinned action showing through both pages) stays in scope.
+			if old.map(|instance| instance.id) == new.map(|instance| instance.id) {
+				continue;
+			}
+
+			if let Some(instance) = old {
+				// Clear the slot if nothing is taking it over; a replacement redraws it anyway.
+				set_actions_visible(std::iter::once(instance), false, new.is_none()).await;
+			}
+
+			if let Some(instance) = new {
+				set_actions_visible(std::iter::once(instance), true, false).await;
+			}
+		} else {
+			// The controller layout changed, so these are unrelated physical slots: clear the
+			// old one and show the new one.
+			if let Some(instance) = old.and_then(|slot| slot.instance.as_ref()) {
+				set_actions_visible(std::iter::once(instance), false, true).await;
+			}
+
+			if let Some(instance) = new.and_then(|slot| slot.instance.as_ref()) {
+				set_actions_visible(std::iter::once(instance), true, false).await;
+			}
 		}
 	}
 }

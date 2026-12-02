@@ -9,6 +9,13 @@ use std::fs;
 use uuid::Uuid;
 
 // This is the 'full' profile object after we've pulled all the parts from disk
+#[derive(Clone)]
+pub struct VisibleSlot {
+	pub controller: String,
+	pub position: usize,
+	pub instance: Option<ActionInstance>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PaginatedProfile {
 	/// The Tracked ID of the Profile
@@ -253,13 +260,17 @@ impl PaginatedProfile {
 
 	/// A snapshot of what each slot shows, in a stable order, so two pages can be compared
 	/// before and after a switch.
-	pub fn visible_slots(&self, page: usize) -> Vec<Option<ActionInstance>> {
+	pub fn visible_slots(&self, page: usize) -> Vec<VisibleSlot> {
 		let mut slots = Vec::new();
 
 		for controller in ["Keypad", "Encoder", "Infobar"] {
 			for position in 0..self.slot_count(page, controller) {
 				let on_page = self.pages[page].slot(controller, position).and_then(|slot| slot.as_ref());
-				slots.push(on_page.or_else(|| self.pinned.slot(controller, position).and_then(|slot| slot.as_ref())).cloned());
+				slots.push(VisibleSlot {
+					controller: controller.to_owned(),
+					position,
+					instance: on_page.or_else(|| self.pinned.slot(controller, position).and_then(|slot| slot.as_ref())).cloned(),
+				});
 			}
 		}
 
