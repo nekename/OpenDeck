@@ -318,10 +318,25 @@ pub async fn update_state(app: &AppHandle, context: ActionContext, locks: &mut L
 	Ok(())
 }
 
+fn find_instance_mut<'a>(slot: &'a mut Option<ActionInstance>, context: &ActionContext) -> Option<&'a mut ActionInstance> {
+	let instance = slot.as_mut()?;
+	if instance.context == *context {
+		return Some(instance);
+	}
+
+	instance.children.as_mut()?.iter_mut().find(|child| child.context == *context)
+}
+
 #[command]
-pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -> Result<(), Error> {
+pub async fn set_state(context: ActionContext, index: u16, state: ActionState, pinned: bool) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
-	let reference = get_instance_mut(&context, &mut locks).await?.unwrap();
+	let mut layer: Context = (&context).into();
+	layer.pinned = pinned;
+
+	let slot = get_slot_mut(&layer, &mut locks).await?;
+	let Some(reference) = find_instance_mut(slot, &context) else {
+		return Ok(());
+	};
 	reference.states[index as usize] = state;
 	let clone = reference.clone();
 	save_active_page(&context.device, &mut locks).await?;
@@ -330,11 +345,17 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 }
 
 #[command]
-pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_ms: u64) -> Result<serde_json::Value, Error> {
+pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_ms: u64, pinned: bool) -> Result<serde_json::Value, Error> {
 	let mut locks = acquire_locks_mut().await;
-	let Some(parent) = get_instance_mut(&parent_context, &mut locks).await? else {
+	let mut context: Context = (&parent_context).into();
+	context.pinned = pinned;
+
+	let Some(parent) = get_slot_mut(&context, &mut locks).await? else {
 		return Ok(serde_json::Value::Null);
 	};
+	if parent.context != parent_context {
+		return Ok(serde_json::Value::Null);
+	}
 
 	let delays = parent.settings.get_mut("delays").and_then(|v| v.as_array_mut());
 	if let Some(arr) = delays {
