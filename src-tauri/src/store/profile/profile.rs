@@ -66,8 +66,10 @@ impl PaginatedProfile {
 
 		fs::create_dir_all(profile_path.join("pages"))?;
 
-		// First, load out the pinned page
+		// First, load out the pinned page. Older pinned pages were saved without the layer in
+		// their contexts, so mark it now; the next save writes the distinct contexts.
 		profile.pinned = Page::load_from(&device, manifest.id, manifest.pinned)?;
+		profile.pinned.mark_pinned();
 
 		// Now we need to fill the pages
 		for page_id in manifest.pages {

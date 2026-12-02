@@ -137,6 +137,23 @@ impl Page {
 		self.keys.iter_mut().chain(&mut self.encoders).chain(&mut self.infobars)
 	}
 
+	/// Mark every instance on this page as belonging to the pinned layer. Existing pinned pages
+	/// were saved before the layer was part of the context, so this also migrates them on load.
+	pub(crate) fn mark_pinned(&mut self) {
+		fn mark(instance: &mut ActionInstance) {
+			instance.context.pinned = true;
+			if let Some(children) = instance.children.as_mut() {
+				for child in children {
+					mark(child);
+				}
+			}
+		}
+
+		for instance in self.raw_actions_mut().flatten() {
+			mark(instance);
+		}
+	}
+
 	fn get_page_path(&self) -> PathBuf {
 		profile_base_path()
 			.join(self.profile_device.clone())
@@ -230,6 +247,8 @@ pub struct ActionContextStorage {
 	pub controller: String,
 	pub position: u8,
 	pub index: u16,
+	#[serde(default)]
+	pub pinned: bool,
 }
 
 impl From<ActionContext> for ActionContextStorage {
@@ -238,6 +257,7 @@ impl From<ActionContext> for ActionContextStorage {
 			controller: value.controller,
 			position: value.position,
 			index: value.index,
+			pinned: value.pinned,
 		}
 	}
 }
@@ -251,6 +271,7 @@ impl ActionContextStorage {
 			controller: self.controller.clone(),
 			position: self.position.clone(),
 			index: self.index.clone(),
+			pinned: self.pinned,
 		}
 	}
 }

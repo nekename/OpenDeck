@@ -375,8 +375,9 @@ pub struct Context {
 	pub controller: String,
 	pub position: u8,
 
-	/// Address the profile's pinned page rather than the current page. Actions on the pinned
-	/// page are sent to plugins with their normal context, so this only selects the layer to edit.
+	/// Address the profile's pinned page rather than the current page. Pinned instances also carry
+	/// this layer in their action context so they cannot be confused with a page action in the
+	/// same slot.
 	#[serde(default)]
 	pub pinned: bool,
 }
@@ -389,11 +390,24 @@ pub struct ActionContext {
 	pub controller: String,
 	pub position: u8,
 	pub index: u16,
+
+	/// Whether this instance lives on the pinned page. Pinned contexts have a distinct
+	/// identity so plugins and the property inspector cannot address a page action by mistake.
+	pub pinned: bool,
 }
 
 impl std::fmt::Display for ActionContext {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}.{}.{}.{}.{}", self.device, self.profile, self.controller, self.position, self.index)
+		write!(
+			f,
+			"{}.{}.{}.{}.{}{}",
+			self.device,
+			self.profile,
+			self.controller,
+			self.position,
+			self.index,
+			if self.pinned { ".p" } else { "" }
+		)
 	}
 }
 
@@ -409,12 +423,14 @@ impl std::str::FromStr for ActionContext {
 		let controller = segments[2].to_owned();
 		let position = u8::from_str(segments[3])?;
 		let index = u16::from_str(segments[4])?;
+		let pinned = segments.get(5).is_some_and(|segment| *segment == "p");
 		Ok(Self {
 			device,
 			profile,
 			controller,
 			position,
 			index,
+			pinned,
 		})
 	}
 }
@@ -427,6 +443,7 @@ impl ActionContext {
 			controller: context.controller,
 			position: context.position,
 			index,
+			pinned: context.pinned,
 		}
 	}
 }
@@ -438,7 +455,7 @@ impl From<ActionContext> for Context {
 			profile: value.profile,
 			controller: value.controller,
 			position: value.position,
-			pinned: false,
+			pinned: value.pinned,
 		}
 	}
 }

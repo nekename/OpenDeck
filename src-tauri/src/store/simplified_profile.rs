@@ -58,6 +58,7 @@ impl DiskActionContext {
 			controller: self.controller,
 			position: self.position,
 			index: self.index,
+			pinned: false,
 		}
 	}
 }

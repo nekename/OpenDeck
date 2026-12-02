@@ -33,6 +33,7 @@ pub async fn dial_rotate(device: &str, index: u8, ticks: i16) -> Result<(), anyh
 		controller: "Encoder".to_owned(),
 		position: index,
 		index: 0,
+		pinned: false,
 	};
 	let Some(instance) = get_instance_mut(&context, &mut locks).await? else { return Ok(()) };
 
@@ -80,6 +81,7 @@ pub async fn dial_press(device: &str, event: &'static str, index: u8) -> Result<
 		controller: "Encoder".to_owned(),
 		position: index,
 		index: 0,
+		pinned: false,
 	};
 	let Some(instance) = get_instance_mut(&context, &mut locks).await? else { return Ok(()) };
 	let _ = crate::frontend::instances::key_moved(crate::APP_HANDLE.get().unwrap(), context.into(), event == "dialDown").await;
@@ -129,6 +131,7 @@ pub async fn touch_tap(device: &str, index: u8, x: u16, y: u16, hold: bool) -> R
 		controller: "Encoder".to_owned(),
 		position: index,
 		index: 0,
+		pinned: false,
 	};
 	let Some(instance) = get_instance_mut(&context, &mut locks).await? else { return Ok(()) };
 
