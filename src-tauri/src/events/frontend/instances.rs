@@ -409,7 +409,9 @@ pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(),
 		let Some(children) = instance.children.as_mut() else { return Ok(()) };
 		for (index, child) in children.iter().enumerate() {
 			if child.context == context {
-				let _ = crate::events::outbound::will_appear::will_disappear(child, clear_on_device).await;
+				// The parent still occupies this physical slot, so removing one child must not
+				// clear the slot image.
+				let _ = crate::events::outbound::will_appear::will_disappear(child, false).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 				children.remove(index);
 
