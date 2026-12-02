@@ -152,19 +152,26 @@ pub(crate) async fn set_actions_visible<'a>(instances: impl IntoIterator<Item = 
 /// Applies a page switch by comparing the two pages slot by slot, so pinned actions that remain
 /// in scope are left running rather than being restarted.
 async fn transition_slots(old: Vec<Option<ActionInstance>>, new: Vec<Option<ActionInstance>>) {
-	for (old, new) in old.into_iter().zip(new) {
+	// Pages can have different slot counts (for example after a device layout change); compare
+	// every slot rather than stopping at the shorter vector, or disappearing/appearing actions
+	// beyond its length are never sent to their plugins.
+	let length = old.len().max(new.len());
+	for index in 0..length {
+		let old = old.get(index).and_then(|slot| slot.as_ref());
+		let new = new.get(index).and_then(|slot| slot.as_ref());
+
 		// The same action (normally a pinned action showing through both pages) stays in scope.
-		if old.as_ref().map(|instance| instance.id) == new.as_ref().map(|instance| instance.id) {
+		if old.map(|instance| instance.id) == new.map(|instance| instance.id) {
 			continue;
 		}
 
 		if let Some(instance) = old {
 			// Clear the slot if nothing is taking it over; a replacement redraws it anyway.
-			set_actions_visible(std::iter::once(&instance), false, new.is_none()).await;
+			set_actions_visible(std::iter::once(instance), false, new.is_none()).await;
 		}
 
 		if let Some(instance) = new {
-			set_actions_visible(std::iter::once(&instance), true, false).await;
+			set_actions_visible(std::iter::once(instance), true, false).await;
 		}
 	}
 }
