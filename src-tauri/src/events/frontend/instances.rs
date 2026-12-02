@@ -276,6 +276,14 @@ async fn move_between_layers(source: Context, mut destination: Context, retain: 
 		destination.position = position as u8;
 	}
 
+	// Relocating unpin can put the page action over a different pinned action. That pinned
+	// action must leave scope, just as it would when a page action is dropped onto its slot.
+	let pinned_at_destination = if destination.pinned || destination.position == source.position {
+		None
+	} else {
+		profile.page_slot(true, &destination.controller, destination.position as usize).and_then(|slot| slot.as_ref()).cloned()
+	};
+
 	let source_context = ActionContext::from_context(source.clone(), 0);
 	let destination_context = ActionContext::from_context(destination.clone(), 0);
 	let old_source = moving.clone();
@@ -298,8 +306,13 @@ async fn move_between_layers(source: Context, mut destination: Context, retain: 
 		let _ = remove_dir_all(old).await;
 	}
 
-	// The action stays in the same physical slot, so only its plugin context changes.
+	// The action usually stays in the same physical slot and only its plugin context
+	// changes; an unpin can relocate to a different slot. Either way, a pinned action under
+	// the new page action has to leave scope.
 	set_actions_visible(std::iter::once(&old_source), false, false).await;
+	if let Some(pinned) = pinned_at_destination {
+		set_actions_visible(std::iter::once(&pinned), false, false).await;
+	}
 	set_actions_visible(std::iter::once(&moving), true, false).await;
 
 	Ok(Some(moving))
