@@ -189,13 +189,14 @@ impl DeviceConfigs {
 			}
 		}
 
-		let profiles = get_profile_entries(device);
-		let config_id = self.devices.get(device).unwrap().selected_profile.clone();
+		let config_id = self.devices.get(device).unwrap().selected_profile;
 
-		// Is this profile in our list?
-		if profiles.iter().any(|p| p.id == config_id) {
+		// The saved selection is authoritative; only scan the directory if it's gone.
+		if ProfileManifest::exists(device, config_id) {
 			return Ok(config_id);
 		}
+
+		let profiles = get_profile_entries(device);
 
 		// Either grab the first ID, or create a new profile
 		let id = match profiles.first() {

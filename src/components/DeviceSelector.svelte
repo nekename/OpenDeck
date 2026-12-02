@@ -35,6 +35,10 @@
 		registered = [];
 	}
 
+	listen("switch_page", ({ payload }: { payload: { device: string; profile: ProfileView } }) => {
+		selectedProfiles[payload.device] = payload.profile;
+	});
+
 	listen("switch_profile", async ({ payload }: { payload: { device: string; profile: string } }) => {
 		if (payload.device == value) {
 			$profileManager?.setProfile(payload.profile);

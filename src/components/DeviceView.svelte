@@ -19,6 +19,20 @@
 
 	$: page = profile.current_page;
 
+	async function switchPage(index: number) {
+		if (index === profile.current_page_number) return;
+		profile = await invoke<ProfileView>("switch_page", { device: device.id, index });
+	}
+
+	async function addPage() {
+		profile = await invoke<ProfileView>("add_page", { device: device.id });
+	}
+
+	async function removePage() {
+		if (profile.page_count <= 1) return;
+		profile = await invoke<ProfileView>("remove_page", { device: device.id, index: profile.current_page_number });
+	}
+
 	function handleDragStart({ dataTransfer }: DragEvent, controller: string, position: number) {
 		if (!dataTransfer) return;
 		dataTransfer.effectAllowed = "move";
@@ -163,6 +177,38 @@
 
 {#key device}
 	<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
+	<div
+		class="mt-4 flex flex-row items-center justify-center gap-1"
+		class:hidden={$inspectedParentAction || selectedDevice != device.id}
+		role="tablist"
+		aria-label="Pages"
+	>
+		{#each { length: profile.page_count } as _, i}
+			<button
+				role="tab"
+				aria-selected={i === profile.current_page_number}
+				class="min-w-8 rounded-md px-2 py-1 text-sm font-medium transition-colors"
+				class:bg-blue-600={i === profile.current_page_number}
+				class:text-white={i === profile.current_page_number}
+				class:bg-neutral-700={i !== profile.current_page_number}
+				class:hover:bg-neutral-600={i !== profile.current_page_number}
+				on:click={() => switchPage(i)}>{i + 1}</button
+			>
+		{/each}
+		<button
+			class="ml-1 min-w-8 rounded-md bg-neutral-800 px-2 py-1 text-sm font-medium hover:bg-neutral-700"
+			title="Add page"
+			aria-label="Add page"
+			on:click={addPage}>+</button
+		>
+		<button
+			class="min-w-8 rounded-md bg-neutral-800 px-2 py-1 text-sm font-medium hover:bg-neutral-700 disabled:opacity-40"
+			title="Remove page"
+			aria-label="Remove page"
+			disabled={profile.page_count <= 1}
+			on:click={removePage}>−</button
+		>
+	</div>
 	<div
 		class="flex flex-col justify-center grow px-16 py-6 overflow-auto"
 		class:items-center={device.columns <= 9}

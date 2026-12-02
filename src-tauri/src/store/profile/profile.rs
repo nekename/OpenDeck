@@ -1,7 +1,7 @@
 use crate::store::profile::manifest::ProfileManifest;
 use crate::store::profile::page::Page;
 use crate::store::profile::profile_base_path;
-use crate::{shared, store};
+use crate::shared;
 use anyhow::Result;
 use log::info;
 use std::fs;
@@ -63,29 +63,21 @@ impl PaginatedProfile {
 			pages: vec![],
 		};
 
-		let path = profile_path.join("pages");
-		if !path.exists() {
-			// This should exist, but if it doesn't, we'll just create it.
-			fs::create_dir_all(&path)?;
-		}
+		fs::create_dir_all(profile_path.join("pages"))?;
 
 		// First, load out the pinned page
-		let pinned = path.join(manifest.pinned.to_string());
 		profile.pinned = Page::load_from(&device, manifest.id, manifest.pinned)?;
 
 		// Now we need to fill the pages
-		for (index, page_id) in manifest.pages.into_iter().enumerate() {
+		for page_id in manifest.pages {
 			// Once the page has loaded, force push the internal ID in case of desync / default
 			let mut page = Page::load_from(&device, manifest.id, page_id)?;
 			page.id = page_id;
-
-			// Push into the page Vec
 			profile.pages.push(page);
-
-			if page_id == manifest.current {
-				profile.current = index;
-			}
 		}
+
+		// Point at the page that was active the last time this profile was saved.
+		profile.current = profile.pages.iter().position(|page| page.id == manifest.current).unwrap_or(0);
 
 		// If there are no pages loaded, force one into the profile
 		if profile.pages.is_empty() {
@@ -149,7 +141,7 @@ impl PaginatedProfile {
 		Ok(())
 	}
 
-	pub fn add_page(&mut self) {
+	pub fn add_page(&mut self) -> usize {
 		let page = Page {
 			id: Uuid::new_v4(),
 			keys: vec![],
@@ -164,27 +156,52 @@ impl PaginatedProfile {
 		// Save and push
 		let _ = page.save();
 		self.pages.push(page);
+
+		self.pages.len() - 1
 	}
 
-	pub fn remove_page(&mut self) {
-		// We don't just need to remove this page from the struct, but we also need
-		// to kill its filesystem representation.
+	/// Removes a page and its files. A profile always keeps at least one page.
+	pub fn remove_page(&mut self, index: usize) -> Result<()> {
+		if self.pages.len() <= 1 {
+			anyhow::bail!("A profile must have at least one page");
+		}
+		if index >= self.pages.len() {
+			anyhow::bail!("Page index out of bounds");
+		}
 
-		// TODO: Work out how the official app handles this.
+		let page = self.pages.remove(index);
+		page.delete()?;
+
+		if self.current > index {
+			self.current -= 1;
+		} else if self.current >= self.pages.len() {
+			self.current = self.pages.len() - 1;
+		}
+
+		self.save()?;
+		Ok(())
 	}
 
 	pub fn get_current_page(&self) -> &Page {
 		&self.pages[self.current]
 	}
 
-	pub fn set_current_page(&mut self, index: usize) -> &Page {
-		// What to do..
-		// 1. If the page is already the current page, do nothing.
-		// 2. If the current page is stale, we need to save it to disk.
-		// 3. Switch the Page
-		// 4. Return the new page
+	pub fn set_current_page(&mut self, index: usize) -> Result<&Page> {
+		if index >= self.pages.len() {
+			anyhow::bail!("Page index out of bounds");
+		}
 
-		self.current = index;
-		&self.pages[self.current]
+		if index != self.current {
+			// Persist whatever was on the page we're leaving before switching away.
+			let previous = &mut self.pages[self.current];
+			previous.save()?;
+			previous.stale = false;
+			self.current = index;
+
+			// The manifest records the active page, so the choice survives a restart.
+			ProfileManifest::try_from_profile(self)?.save()?;
+		}
+
+		Ok(&self.pages[self.current])
 	}
 }

@@ -35,6 +35,18 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	KEY_DOWN_TARGETS.insert((device.to_owned(), key), context.clone());
 
 	let Some(instance) = get_slot_mut(&context, &mut locks).await? else { return Ok(()) };
+
+	// Page navigation is handled by OpenDeck itself, not by a plugin. Drop the key-down
+	// target so the matching key-up doesn't get sent to whatever action ends up in this slot
+	// on the new page.
+	if matches!(instance.action.uuid.as_str(), "opendeck.pagenext" | "opendeck.pageprevious") {
+		let next = instance.action.uuid == "opendeck.pagenext";
+		KEY_DOWN_TARGETS.remove(&(device.to_owned(), key));
+		drop(locks);
+		crate::events::frontend::profiles::step_page(device, if next { 1 } else { -1 }).await?;
+		return Ok(());
+	}
+
 	if instance.action.uuid == "opendeck.multiaction" {
 		let children = instance.children.clone().unwrap_or_default();
 		let delays: Vec<u64> = instance

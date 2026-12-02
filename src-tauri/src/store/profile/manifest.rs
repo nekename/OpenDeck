@@ -32,8 +32,7 @@ pub(crate) struct ProfileManifest {
 
 impl ProfileManifest {
 	pub fn exists(device: &str, id: Uuid) -> bool {
-		let profile_device_path = profile_base_path().join(device).join(id.to_string());
-		profile_device_path.exists()
+		profile_base_path().join(device).join(id.to_string()).join("manifest.json").exists()
 	}
 
 	pub(crate) fn try_from_id(device: &str, id: Uuid) -> anyhow::Result<Self> {

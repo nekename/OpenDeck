@@ -561,6 +561,32 @@ pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::n
 					}
 				))
 				.unwrap(),
+				serde_json::from_value(serde_json::json!(
+					{
+						"name": "Next Page",
+						"icon": "opendeck/next-page.png",
+						"plugin": "opendeck",
+						"uuid": "opendeck.pagenext",
+						"tooltip": "Switch to the next page of the current profile",
+						"controllers": [ "Keypad" ],
+						"states": [ { "image": "opendeck/next-page.png" } ],
+						"supported_in_multi_actions": false
+					}
+				))
+				.unwrap(),
+				serde_json::from_value(serde_json::json!(
+					{
+						"name": "Previous Page",
+						"icon": "opendeck/previous-page.png",
+						"plugin": "opendeck",
+						"uuid": "opendeck.pageprevious",
+						"tooltip": "Switch to the previous page of the current profile",
+						"controllers": [ "Keypad" ],
+						"states": [ { "image": "opendeck/previous-page.png" } ],
+						"supported_in_multi_actions": false
+					}
+				))
+				.unwrap(),
 			],
 		},
 	);
