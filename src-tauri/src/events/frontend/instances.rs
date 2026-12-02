@@ -1,8 +1,9 @@
 use super::Error;
 
-use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
-use crate::store::profiles::{DEVICE_CONFIGS, LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_active_page};
+use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, DEVICES, config_dir};
+use crate::store::profiles::{DEVICE_CONFIGS, LocksMut, acquire_locks, acquire_locks_mut, get_instance_cloned, get_instance_mut, get_slot, get_slot_mut, save_active_page};
 
+use crate::events::frontend::profiles::set_actions_visible;
 use crate::events::outbound::devices;
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs::remove_dir_all;
@@ -19,9 +20,24 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 	}
 
 	let mut locks = acquire_locks_mut().await;
-	let slot = get_slot_mut(&context, &mut locks).await?;
+	let device = DEVICES.get(&context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
+	let profile = locks.profile_configs.get_profile_mut(&device, context.profile)?;
 
-	if let Some(parent) = slot {
+	// Dropping an action onto a slot that is currently showing a pinned action replaces that
+	// pinned action: it is told to disappear and drops out of scope until the page action is gone.
+	let pinned_underneath = if context.pinned {
+		None
+	} else {
+		profile.page_slot(true, &context.controller, context.position as usize).and_then(|slot| slot.as_ref()).cloned()
+	};
+	let page_empty = profile.page_slot(false, &context.controller, context.position as usize).is_none_or(|slot| slot.is_none());
+
+	let Some(slot) = profile.page_slot_mut(context.pinned, &context.controller, context.position as usize) else {
+		return Err(Error::new(format!("index out of bounds: {}", context.position)));
+	};
+
+	let mut toggle_parent = None;
+	let (instance, slot_clone) = if let Some(parent) = slot {
 		let Some(children) = &mut parent.children else { return Ok(None) };
 		let index = match children.last() {
 			None => 1,
@@ -40,20 +56,14 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 		children.push(instance.clone());
 
 		if parent.action.uuid == "opendeck.toggleaction" && parent.states.len() < children.len() {
-			parent.states.push(crate::shared::ActionState {
+			parent.states.push(ActionState {
 				image: "opendeck/toggle-action.png".to_owned(),
 				..Default::default()
 			});
-			let _ = update_state(&app, parent.context.clone(), &mut locks).await;
+			toggle_parent = Some(parent.context.clone());
 		}
 
-		save_active_page(&context.device, &mut locks).await?;
-		drop(locks);
-		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
-
-		let locks = acquire_locks().await;
-		let slot = get_slot(&context, &locks).await?.clone();
-		Ok(slot)
+		(instance, Some(parent.clone()))
 	} else {
 		let instance = ActionInstance {
 			id: Uuid::new_v4(),
@@ -70,13 +80,28 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 		};
 
 		*slot = Some(instance.clone());
-		let slot = slot.clone();
+		let slot_clone = Some(instance.clone());
+		(instance, slot_clone)
+	};
 
-		save_active_page(&context.device, &mut locks).await?;
-		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
-
-		Ok(slot)
+	if let Some(parent) = toggle_parent {
+		let _ = update_state(&app, parent, &mut locks).await;
 	}
+
+	save_active_page(&context.device, &mut locks).await?;
+	drop(locks);
+
+	// The page action now covers the pinned action that used to show in this slot.
+	if page_empty && let Some(old) = pinned_underneath {
+		set_actions_visible(std::iter::once(&old), false, false).await;
+	}
+
+	// A pinned action stays out of scope while the current page covers its slot.
+	if !context.pinned || page_empty {
+		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
+	}
+
+	Ok(slot_clone)
 }
 
 fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
@@ -163,9 +188,37 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 }
 
 #[command]
-pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
+pub async fn remove_instance(context: ActionContext, pinned: bool) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
-	let slot = get_slot_mut(&(&context).into(), &mut locks).await?;
+	let device = DEVICES.get(&context.device).map(|d| d.clone()).ok_or_else(|| Error::new(format!("device {} not found", context.device)))?;
+	let profile = locks.profile_configs.get_profile_mut(&device, context.profile)?;
+
+	let holds = |instance: &ActionInstance| {
+		instance.context == context || instance.children.as_ref().is_some_and(|children| children.iter().any(|child| child.context == context))
+	};
+
+	let page_action = profile.page_slot(false, &context.controller, context.position as usize).and_then(|slot| slot.as_ref());
+	let page_holds = page_action.is_some_and(|instance| holds(instance));
+
+	// The caller knows when it is editing the pinned page; otherwise an instance that isn't on
+	// the current page must be coming from the pinned page showing through.
+	let layer_pinned = if pinned {
+		true
+	} else if page_holds {
+		false
+	} else if page_action.is_some() {
+		// The current page occupies this slot with a different action, so there is nothing of
+		// this context to remove from the layer the caller is looking at.
+		return Ok(());
+	} else {
+		true
+	};
+
+	let mut toggle_context = None;
+
+	let Some(slot) = profile.page_slot_mut(layer_pinned, &context.controller, context.position as usize) else {
+		return Ok(());
+	};
 	let Some(instance) = slot else {
 		return Ok(());
 	};
@@ -181,7 +234,7 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 		let _ = remove_dir_all(instance_images_dir(&instance.context)).await;
 		*slot = None;
 	} else {
-		let children = instance.children.as_mut().unwrap();
+		let Some(children) = instance.children.as_mut() else { return Ok(()) };
 		for (index, child) in children.iter().enumerate() {
 			if child.context == context {
 				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
@@ -210,12 +263,36 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 			}
 			if !children.is_empty() {
 				instance.states.pop();
-				let _ = update_state(crate::APP_HANDLE.get().unwrap(), instance.context.clone(), &mut locks).await;
+				toggle_context = Some(instance.context.clone());
 			}
 		}
 	}
 
+	// Removing the page action that covered a pinned action brings the pinned action back.
+	let revealed = if !layer_pinned
+		&& profile
+			.page_slot(false, &context.controller, context.position as usize)
+			.is_none_or(|slot| slot.is_none())
+	{
+		profile
+			.page_slot(true, &context.controller, context.position as usize)
+			.and_then(|slot| slot.as_ref())
+			.cloned()
+	} else {
+		None
+	};
+
 	save_active_page(&context.device, &mut locks).await?;
+
+	if let Some(context) = toggle_context {
+		let _ = update_state(crate::APP_HANDLE.get().unwrap(), context, &mut locks).await;
+	}
+
+	drop(locks);
+
+	if let Some(pinned) = revealed {
+		set_actions_visible(std::iter::once(&pinned), true, false).await;
+	}
 
 	Ok(())
 }
@@ -224,14 +301,17 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 struct UpdateStateEvent {
 	context: ActionContext,
 	contents: Option<ActionInstance>,
+	pinned: bool,
 }
 
 pub async fn update_state(app: &AppHandle, context: ActionContext, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
 	let window = app.get_webview_window("main").unwrap();
+	let found = get_instance_cloned(&context, locks).await?;
 	window.emit(
 		"update_state",
 		UpdateStateEvent {
-			contents: get_instance_mut(&context, locks).await?.cloned(),
+			contents: found.as_ref().map(|(instance, _)| instance.clone()),
+			pinned: found.as_ref().is_some_and(|(_, pinned)| *pinned),
 			context,
 		},
 	)?;

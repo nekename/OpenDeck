@@ -1,7 +1,6 @@
 use super::Error;
 
 use crate::shared::{ActionInstance, DEVICES, ProfileEntry, ProfileView};
-use crate::store::profile::page::Page;
 use crate::store::profiles::acquire_locks_mut;
 
 use crate::events::outbound::{devices, will_appear};
@@ -52,19 +51,24 @@ pub async fn set_selected_profile(device: String, id: Uuid) -> Result<(), Error>
 		return Ok(());
 	}
 
-	// Get the full current profile, and tell its actions they are going to disappear
+	// Get the full current profile, and tell its actions they are going to disappear.
+	// This covers the pinned actions too, as they are part of what is currently on screen.
 	let current_profile = locks.profile_configs.get_profile(&device_info, current_id)?;
+	let previous_actions = current_profile.active_actions().into_iter().cloned().collect::<Vec<_>>();
 	let current_page = &current_profile.pages[current_profile.current];
 	current_page.save()?;
+	current_profile.pinned.save()?;
 
-	set_page_visible(current_page, false).await;
+	set_actions_visible(previous_actions.iter(), false, false).await;
 
 	// Send out a message to clear everything from this screen
 	let _ = devices::clear_screen(device.clone()).await?;
 
-	// Next, grab the profile we're about to change to and let its actions appear
+	// Next, grab the profile we're about to change to and let its actions appear. This is an
+	// initial load for the new profile, so pinned actions appear when they are in scope.
 	let new_profile = locks.profile_configs.get_profile(&device_info, id)?;
-	set_page_visible(&new_profile.pages[new_profile.current], true).await;
+	let next_actions = new_profile.active_actions().into_iter().cloned().collect::<Vec<_>>();
+	set_actions_visible(next_actions.iter(), true, false).await;
 
 	// Finally, commit the profile change
 	let _ = locks.device_configs.set_selected_profile(&device, id)?;
@@ -115,11 +119,11 @@ pub async fn rename_profile(device: String, id: Uuid, name: String) -> Result<()
 }
 
 /// Sends willAppear/willDisappear for one action, logging rather than failing the whole switch.
-async fn set_visible(instance: &ActionInstance, visible: bool) {
+async fn set_visible(instance: &ActionInstance, visible: bool, clear_on_device: bool) {
 	let result = if visible {
 		will_appear::will_appear(instance).await
 	} else {
-		will_appear::will_disappear(instance, false).await
+		will_appear::will_disappear(instance, clear_on_device).await
 	};
 
 	if let Err(error) = result {
@@ -127,28 +131,42 @@ async fn set_visible(instance: &ActionInstance, visible: bool) {
 	}
 }
 
-/// Notifies every action on a page, including multiaction children, all at once.
-pub(crate) async fn set_page_visible(page: &Page, visible: bool) {
+/// Sends a visibility event for every action given. Multiaction and toggleaction are containers,
+/// so their children receive the event instead of the parent.
+pub(crate) async fn set_actions_visible<'a>(instances: impl IntoIterator<Item = &'a ActionInstance>, visible: bool, clear_on_device: bool) {
 	let mut notifications = Vec::new();
 
-	for instance in page.actions() {
+	for instance in instances {
 		if matches!(instance.action.uuid.as_str(), "opendeck.multiaction" | "opendeck.toggleaction") {
 			if let Some(children) = &instance.children {
-				notifications.extend(children.iter().map(|child| set_visible(child, visible)));
+				notifications.extend(children.iter().map(|child| set_visible(child, visible, clear_on_device)));
 			}
 		} else {
-			notifications.push(set_visible(instance, visible));
+			notifications.push(set_visible(instance, visible, clear_on_device));
 		}
 	}
 
 	futures::future::join_all(notifications).await;
 }
 
-/// Clears the device and draws the given page.
-async fn show_page(device: &str, page: &Page) -> Result<(), Error> {
-	devices::clear_screen(device.to_owned()).await?;
-	set_page_visible(page, true).await;
-	Ok(())
+/// Applies a page switch by comparing the two pages slot by slot, so pinned actions that remain
+/// in scope are left running rather than being restarted.
+async fn transition_slots(old: Vec<Option<ActionInstance>>, new: Vec<Option<ActionInstance>>) {
+	for (old, new) in old.into_iter().zip(new) {
+		// The same action (normally a pinned action showing through both pages) stays in scope.
+		if old.as_ref().map(|instance| instance.id) == new.as_ref().map(|instance| instance.id) {
+			continue;
+		}
+
+		if let Some(instance) = old {
+			// Clear the slot if nothing is taking it over; a replacement redraws it anyway.
+			set_actions_visible(std::iter::once(&instance), false, new.is_none()).await;
+		}
+
+		if let Some(instance) = new {
+			set_actions_visible(std::iter::once(&instance), true, false).await;
+		}
+	}
 }
 
 fn notify_page_changed(device: &str, profile: ProfileView) {
@@ -181,11 +199,13 @@ async fn switch_page_inner(device: &str, target: PageTarget) -> Result<ProfileVi
 		return Ok(ProfileView::from(&*profile));
 	}
 
-	set_page_visible(profile.get_current_page(), false).await;
+	// Snapshot the slots before switching so the diff knows which actions were in scope.
+	let old = profile.visible_slots(profile.current);
 	profile.set_current_page(target)?;
+	let new = profile.visible_slots(profile.current);
 	let view = ProfileView::from(&*profile);
 
-	show_page(device, profile.get_current_page()).await?;
+	transition_slots(old, new).await;
 	Ok(view)
 }
 
@@ -211,8 +231,7 @@ pub async fn add_page(device: String) -> Result<ProfileView, Error> {
 	let selected = locks.device_configs.get_selected_profile(&device)?;
 	let profile = locks.profile_configs.get_profile_mut(&device_info, selected)?;
 
-	set_page_visible(profile.get_current_page(), false).await;
-
+	let old = profile.visible_slots(profile.current);
 	let index = profile.add_page();
 
 	// Give the new page the device's layout, otherwise it has no slots to drop actions into.
@@ -222,11 +241,13 @@ pub async fn add_page(device: String) -> Result<ProfileView, Error> {
 	page.infobars.resize(device_info.infobars as usize, None);
 	page.stale = true;
 
-	profile.current = index;
+	profile.set_current_page(index)?;
 	profile.save()?;
 
+	let new = profile.visible_slots(profile.current);
 	let view = ProfileView::from(&*profile);
-	show_page(&device, profile.get_current_page()).await?;
+
+	transition_slots(old, new).await;
 
 	Ok(view)
 }
@@ -248,11 +269,13 @@ pub async fn remove_page(device: String, index: usize) -> Result<ProfileView, Er
 		return Err(Error::new("Page index out of bounds".to_owned()));
 	}
 
-	set_page_visible(profile.get_current_page(), false).await;
+	let old = profile.visible_slots(profile.current);
 	profile.remove_page(index)?;
 
+	let new = profile.visible_slots(profile.current);
 	let view = ProfileView::from(&*profile);
-	show_page(&device, profile.get_current_page()).await?;
+
+	transition_slots(old, new).await;
 
 	Ok(view)
 }

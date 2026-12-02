@@ -7,7 +7,7 @@ use crate::store::profiles::acquire_locks_mut;
 
 use crate::device_sleep;
 use crate::events::frontend;
-use crate::events::frontend::profiles::set_page_visible;
+use crate::events::frontend::profiles::set_actions_visible;
 use crate::events::outbound::devices;
 use crate::store::profile::get_profile_entries;
 use serde::Deserialize;
@@ -44,8 +44,9 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 	locks.profile_configs.load_profile(&event.payload, selected_profile).await?;
 	let profile = locks.profile_configs.get_profile(&event.payload, selected_profile)?;
 
-	// Let all the actions know they're about to go live
-	set_page_visible(&profile.pages[profile.current], true).await;
+	// Let all the actions that are in scope know they're about to go live. That is the current
+	// page's actions, plus pinned actions in any slots the page leaves empty.
+	set_actions_visible(profile.active_actions().into_iter(), true, false).await;
 
 	use tauri_plugin_aptabase::EventTracker;
 	let tracker = crate::APP_HANDLE.get().unwrap();
@@ -70,8 +71,8 @@ pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Resul
 	let selected_profile = locks.device_configs.get_selected_profile(&device_info.id)?;
 	let profile = locks.profile_configs.get_profile(&device_info, selected_profile)?;
 
-	// Let all the actions know they're disappearing
-	set_page_visible(&profile.pages[profile.current], false).await;
+	// Let all the actions in scope know they're disappearing, pinned actions included
+	set_actions_visible(profile.active_actions().into_iter(), false, false).await;
 
 	if let Err(error) = locks.profile_configs.save_stale(Some(&device_info.id)) {
 		log::error!("Failed to flush profiles for device {}: {error}", device_info.id);
