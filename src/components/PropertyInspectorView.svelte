@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { PageView } from "$lib/PageView";
+	import type { ProfileView } from "$lib/ProfileView";
 
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
@@ -16,7 +17,7 @@
 	let iframePopupsOpen: string[] = [];
 
 	export let device: DeviceInfo;
-	export let profile: Profile;
+	export let profile: ProfileView;
 
 	async function iframeOnLoad(event: Event, instance: ActionInstance) {
 		const iframe = iframes[instance.context] ?? event.target;
@@ -162,11 +163,23 @@
 	});
 
 	const nonNull = <T,>(o: T | null): o is T => o != null;
-	$: instances = profile.keys
-		.filter(nonNull)
-		.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[])
-		.concat(profile.sliders.filter(nonNull))
-		.concat(profile.infobars.filter(nonNull));
+	const collectInstances = (page: PageView) =>
+		page.keys
+			.filter(nonNull)
+			.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[])
+			.concat(page.encoders.filter(nonNull))
+			.concat(page.infobars.filter(nonNull));
+
+	// Pinned actions can be inspected from any page, so their property inspectors must exist even
+	// when the action is hidden by a page override.
+	$: instances = Array.from(
+		new Map(
+			[...collectInstances(profile.current_page), ...collectInstances(profile.pinned)].map((instance): [string, ActionInstance] => [
+				instance.context,
+				instance,
+			]),
+		).values(),
+	);
 
 	listen("plugin_reloaded", ({ payload }: { payload: string }) => {
 		for (const instance of instances) {

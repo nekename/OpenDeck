@@ -9,6 +9,7 @@
 
 	export let instance: ActionInstance;
 	export let showEditor: boolean;
+	export let pinned: boolean = false;
 
 	let state: number = 0;
 	let bold: boolean;
@@ -52,7 +53,7 @@
 		italic = instance.states[state].style.includes("Italic");
 	}
 	$: update(instance);
-	$: invoke("set_state", { context: instance.context, index: state, state: instance.states[state] });
+	$: invoke("set_state", { context: instance.context, index: state, state: instance.states[state], pinned });
 
 	let canvas: HTMLCanvasElement;
 	$: renderImage(canvas, null, instance.states[state], instance.action.states[state]?.image ?? instance.action.icon, false, false, true, false, false, 0);

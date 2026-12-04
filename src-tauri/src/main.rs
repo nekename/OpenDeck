@@ -22,6 +22,7 @@ use shared::PRODUCT_NAME;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::store::migration::migrate_legacy_profiles;
 use tauri::{
 	AppHandle, Builder, Manager, WindowEvent,
 	menu::{IconMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem},
@@ -89,8 +90,12 @@ async fn main() {
 			frontend::profiles::get_profiles,
 			frontend::profiles::get_selected_profile,
 			frontend::profiles::set_selected_profile,
+			frontend::profiles::create_profile,
 			frontend::profiles::delete_profile,
 			frontend::profiles::rename_profile,
+			frontend::profiles::switch_page,
+			frontend::profiles::add_page,
+			frontend::profiles::remove_page,
 			frontend::property_inspector::make_info,
 			frontend::property_inspector::switch_property_inspector,
 			frontend::property_inspector::open_url,
@@ -109,6 +114,9 @@ async fn main() {
 		])
 		.setup(|app| {
 			APP_HANDLE.set(app.handle().clone()).unwrap();
+
+			// Before we do anything, we should migrate profiles to the new format.
+			println!("{:?}", migrate_legacy_profiles());
 
 			#[cfg(windows)]
 			if !std::env::args().any(|v| v == "--hide") {

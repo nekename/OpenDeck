@@ -1,16 +1,22 @@
 use std::collections::HashMap;
 use std::env::var;
+use std::fmt;
+use std::fmt::Debug;
 use std::path::Path;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
 use serde_inline_default::serde_inline_default;
 
+use crate::store::profile::page::Page;
+use crate::store::profile::profile::PaginatedProfile;
 use anyhow::{Result, bail};
 use dashmap::DashMap;
+use log::debug;
 use streamdeck_strip_render::{get_incremental_renderer, strip_renderer::StripRenderer};
 use tauri::Manager;
 use tokio::sync::RwLock;
+use uuid::Uuid;
 
 pub const PRODUCT_NAME: &str = include_str!("../../product_name.txt").trim_ascii();
 
@@ -365,24 +371,43 @@ pub struct TriggerDescription {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
 	pub device: String,
-	pub profile: String,
+	pub profile: Uuid,
 	pub controller: String,
 	pub position: u8,
+
+	/// Address the profile's pinned page rather than the current page. Pinned instances also carry
+	/// this layer in their action context so they cannot be confused with a page action in the
+	/// same slot.
+	#[serde(default)]
+	pub pinned: bool,
 }
 
 /// Information about the slot and index an instance is located in.
 #[derive(Clone, PartialEq, Eq, Hash, serde_with::SerializeDisplay, serde_with::DeserializeFromStr)]
 pub struct ActionContext {
 	pub device: String,
-	pub profile: String,
+	pub profile: Uuid,
 	pub controller: String,
 	pub position: u8,
 	pub index: u16,
+
+	/// Whether this instance lives on the pinned page. Pinned contexts have a distinct
+	/// identity so plugins and the property inspector cannot address a page action by mistake.
+	pub pinned: bool,
 }
 
 impl std::fmt::Display for ActionContext {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}.{}.{}.{}.{}", self.device, self.profile, self.controller, self.position, self.index)
+		write!(
+			f,
+			"{}.{}.{}.{}.{}{}",
+			self.device,
+			self.profile,
+			self.controller,
+			self.position,
+			self.index,
+			if self.pinned { ".p" } else { "" }
+		)
 	}
 }
 
@@ -394,16 +419,18 @@ impl std::str::FromStr for ActionContext {
 			return Err(anyhow::anyhow!("not enough segments"));
 		}
 		let device = segments[0].to_owned();
-		let profile = segments[1].to_owned();
+		let profile = Uuid::from_str(&segments[1].to_owned())?;
 		let controller = segments[2].to_owned();
 		let position = u8::from_str(segments[3])?;
 		let index = u16::from_str(segments[4])?;
+		let pinned = segments.get(5).is_some_and(|segment| *segment == "p");
 		Ok(Self {
 			device,
 			profile,
 			controller,
 			position,
 			index,
+			pinned,
 		})
 	}
 }
@@ -416,6 +443,7 @@ impl ActionContext {
 			controller: context.controller,
 			position: context.position,
 			index,
+			pinned: context.pinned,
 		}
 	}
 }
@@ -427,6 +455,7 @@ impl From<ActionContext> for Context {
 			profile: value.profile,
 			controller: value.controller,
 			position: value.position,
+			pinned: value.pinned,
 		}
 	}
 }
@@ -440,12 +469,19 @@ impl From<&ActionContext> for Context {
 /// An instance of an action.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ActionInstance {
+	pub id: Uuid,
 	pub action: Action,
 	pub context: ActionContext,
 	pub states: Vec<ActionState>,
 	pub current_state: u16,
 	pub settings: serde_json::Value,
 	pub children: Option<Vec<ActionInstance>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ProfileEntry {
+	pub id: Uuid,
+	pub name: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -458,6 +494,60 @@ pub struct Profile {
 
 	#[serde(skip)]
 	pub stale: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfileView {
+	pub device: String,
+	pub id: Uuid,
+	pub name: String,
+
+	pub page_count: usize,
+	pub current_page_number: usize,
+
+	pub pinned: PageView,
+	pub current_page: PageView,
+}
+
+impl From<&PaginatedProfile> for ProfileView {
+	fn from(profile: &PaginatedProfile) -> Self {
+		Self {
+			device: profile.device.clone(),
+			id: profile.id,
+			name: profile.name.clone(),
+			page_count: profile.pages.len(),
+			current_page_number: profile.current,
+			pinned: PageView::from(&profile.pinned),
+			current_page: PageView::from(&profile.pages[profile.current]),
+		}
+	}
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PageView {
+	pub keys: Vec<Option<ActionInstance>>,
+	pub encoders: Vec<Option<ActionInstance>>,
+	pub infobars: Vec<Option<ActionInstance>>,
+}
+
+impl From<&Page> for PageView {
+	fn from(page: &Page) -> Self {
+		Self {
+			keys: page.keys.clone(),
+			encoders: page.encoders.clone(),
+			infobars: page.infobars.clone(),
+		}
+	}
+}
+
+impl Debug for PageView {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("PageView")
+			.field("keys", &self.keys.len())
+			.field("encoders", &self.encoders.len())
+			.field("infobars", &self.infobars.len())
+			.finish()
+	}
 }
 
 /// A map of category names to a list of actions in that category.
@@ -490,6 +580,32 @@ pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::n
 						"tooltip": "Cycle through multiple actions",
 						"controllers": [ "Keypad" ],
 						"states": [ { "image": "opendeck/toggle-action.png" } ],
+						"supported_in_multi_actions": false
+					}
+				))
+				.unwrap(),
+				serde_json::from_value(serde_json::json!(
+					{
+						"name": "Next Page",
+						"icon": "opendeck/next-page.png",
+						"plugin": "opendeck",
+						"uuid": "opendeck.pagenext",
+						"tooltip": "Switch to the next page of the current profile",
+						"controllers": [ "Keypad" ],
+						"states": [ { "image": "opendeck/next-page.png" } ],
+						"supported_in_multi_actions": false
+					}
+				))
+				.unwrap(),
+				serde_json::from_value(serde_json::json!(
+					{
+						"name": "Previous Page",
+						"icon": "opendeck/previous-page.png",
+						"plugin": "opendeck",
+						"uuid": "opendeck.pageprevious",
+						"tooltip": "Switch to the previous page of the current profile",
+						"controllers": [ "Keypad" ],
+						"states": [ { "image": "opendeck/previous-page.png" } ],
 						"supported_in_multi_actions": false
 					}
 				))

@@ -23,18 +23,31 @@ struct KeyEvent {
 
 pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
-	let selected_profile = locks.device_stores.get_selected_profile(device)?;
+	let selected_profile = locks.device_configs.get_selected_profile(device)?;
 	let context = Context {
 		device: device.to_owned(),
-		profile: selected_profile.to_owned(),
+		profile: selected_profile,
 		controller: "Keypad".to_owned(),
 		position: key,
+		pinned: false,
 	};
 
 	let _ = key_moved(crate::APP_HANDLE.get().unwrap(), context.clone(), true).await;
 	KEY_DOWN_TARGETS.insert((device.to_owned(), key), context.clone());
 
 	let Some(instance) = get_slot_mut(&context, &mut locks).await? else { return Ok(()) };
+
+	// Page navigation is handled by OpenDeck itself, not by a plugin. Drop the key-down
+	// target so the matching key-up doesn't get sent to whatever action ends up in this slot
+	// on the new page.
+	if matches!(instance.action.uuid.as_str(), "opendeck.pagenext" | "opendeck.pageprevious") {
+		let next = instance.action.uuid == "opendeck.pagenext";
+		KEY_DOWN_TARGETS.remove(&(device.to_owned(), key));
+		drop(locks);
+		crate::events::frontend::profiles::step_page(device, if next { 1 } else { -1 }).await?;
+		return Ok(());
+	}
+
 	if instance.action.uuid == "opendeck.multiaction" {
 		let children = instance.children.clone().unwrap_or_default();
 		let delays: Vec<u64> = instance
@@ -132,12 +145,13 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 
 pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
-	let selected_profile = locks.device_stores.get_selected_profile(device)?;
+	let selected_profile = locks.device_configs.get_selected_profile(device)?;
 	let context = Context {
 		device: device.to_owned(),
-		profile: selected_profile.to_owned(),
+		profile: selected_profile,
 		controller: "Keypad".to_owned(),
 		position: key,
+		pinned: false,
 	};
 
 	let _ = key_moved(crate::APP_HANDLE.get().unwrap(), context.clone(), false).await;

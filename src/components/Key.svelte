@@ -17,7 +17,9 @@
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
-	import { tick } from "svelte";
+	import { createEventDispatcher, tick } from "svelte";
+
+	const dispatch = createEventDispatcher();
 
 	export let context: Context | null;
 	export let label: string = "";
@@ -50,12 +52,15 @@
 		}
 	}
 
-	listen("update_state", ({ payload }: { payload: { context: string; contents: ActionInstance | null } }) => {
-		if (payload.context == slot?.context) slot = payload.contents;
+	listen("update_state", ({ payload }: { payload: { context: string; contents: ActionInstance | null; pinned: boolean } }) => {
+		if (payload.context == slot?.context && payload.pinned == (context?.pinned ?? false)) slot = payload.contents;
 	});
 
 	listen("key_moved", ({ payload }: { payload: { context: Context; pressed: boolean } }) => {
-		if (JSON.stringify(context) == JSON.stringify(payload.context)) pressed = payload.pressed;
+		// Physical input addresses the slot, not the pinned layer the UI may be showing.
+		const sameSlot = (a: Context | null, b: Context) =>
+			a != null && a.device == b.device && a.profile == b.profile && a.controller == b.controller && a.position == b.position;
+		if (sameSlot(context, payload.context)) pressed = payload.pressed;
 	});
 
 	function select(event: MouseEvent | KeyboardEvent) {
@@ -115,16 +120,45 @@
 		if (!$copiedItem || !context || !handlePaste) return;
 		await handlePaste($copiedItem, context);
 		await tick();
-		$inspectedInstance = `${context.device}.${context.profile}.${context.controller}.${context.position}.0`;
+		$inspectedInstance = `${context.device}.${context.profile}.${context.controller}.${context.position}.0${context.pinned ? ".p" : ""}`;
+	}
+
+	async function togglePinned() {
+		$openContextMenu = null;
+		if (!context || !slot) return;
+
+		let response: ActionInstance | null;
+		try {
+			response = await invoke<ActionInstance | null>("move_instance", {
+				source: { ...context, pinned: context.pinned ?? false },
+				destination: { ...context, pinned: !(context.pinned ?? false) },
+				retain: false,
+				swap: false,
+			});
+		} catch (error) {
+			console.warn("Could not move the action between layers", error);
+			dispatch("notice", { message: $t(context.pinned ? "key.unpin_failed" : "key.pin_failed") });
+			return;
+		}
+
+		if (!response) {
+			dispatch("notice", { message: $t(context.pinned ? "key.unpin_failed" : "key.pin_failed") });
+			return;
+		}
+
+		$inspectedInstance = null;
+		await tick();
+		dispatch(context.pinned ? "unpinned" : "changed", { context: response.context });
 	}
 
 	async function clear() {
 		$openContextMenu = null;
 		if (!slot) return;
-		await invoke("remove_instance", { context: slot.context });
+		await invoke("remove_instance", { context: slot.context, pinned: context?.pinned ?? false });
 		showEditor = false;
 		slot = null;
 		inslot = slot;
+		dispatch("changed");
 		await tick();
 		$inspectedInstance = context;
 	}
@@ -253,6 +287,10 @@
 				<Copy size="18" class="text-neutral-300" />
 				<span class="ml-2">{$t("key.copy")}</span>
 			</button>
+			<button class="flex flex-row items-center w-full p-2 hover:bg-neutral-600 transition-colors cursor-pointer" on:click|stopPropagation={togglePinned}>
+				<span class="w-[18px] text-center" aria-hidden="true">📌</span>
+				<span class="ml-2">{$t(context?.pinned ? "key.unpin" : "key.pin")}</span>
+			</button>
 			<button class="flex flex-row items-center w-full p-2 hover:bg-neutral-600 transition-colors rounded-b-lg cursor-pointer" on:click|stopPropagation={clear}>
 				<Trash size="18" class="text-red-400" />
 				<span class="ml-2">{$t("key.delete")}</span>
@@ -262,5 +300,5 @@
 {/if}
 
 {#if slot && showEditor}
-	<InstanceEditor bind:instance={slot} bind:showEditor />
+	<InstanceEditor bind:instance={slot} bind:showEditor pinned={context?.pinned ?? false} />
 {/if}
