@@ -46,7 +46,11 @@
 	let slots: { Keypad: SlotView[]; Encoder: SlotView[]; Infobar: SlotView[] };
 
 	$: slots = {
-		Keypad: slotViews(page.keys, profile.pinned.keys, Math.max(device.rows * device.columns + device.touchpoints, page.keys.length, profile.pinned.keys.length)),
+		Keypad: slotViews(
+			page.keys,
+			profile.pinned.keys,
+			Math.max(device.rows * device.columns + device.touchpoints, page.keys.length, profile.pinned.keys.length),
+		),
 		Encoder: slotViews(page.encoders, profile.pinned.encoders, Math.max(device.encoders, page.encoders.length, profile.pinned.encoders.length)),
 		Infobar: slotViews(page.infobars, profile.pinned.infobars, Math.max(device.infobars, page.infobars.length, profile.pinned.infobars.length)),
 	};
@@ -295,11 +299,7 @@
 		>
 	</div>
 	{#if notice}
-		<p
-			role="status"
-			aria-live="polite"
-			class="mx-auto mt-2 max-w-xl rounded-md bg-neutral-800 px-3 py-1.5 text-center text-sm text-amber-300"
-		>
+		<p role="status" aria-live="polite" class="mx-auto mt-2 max-w-xl rounded-md bg-neutral-800 px-3 py-1.5 text-center text-sm text-amber-300">
 			{notice}
 		</p>
 	{/if}
@@ -324,7 +324,13 @@
 				<div class="flex flex-row" role="row">
 					{#each { length: device.columns } as _, c}
 						<Key
-							context={{ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c, pinned: slots.Keypad[r * device.columns + c]?.pinned ?? false }}
+							context={{
+								device: device.id,
+								profile: profile.id,
+								controller: "Keypad",
+								position: r * device.columns + c,
+								pinned: slots.Keypad[r * device.columns + c]?.pinned ?? false,
+							}}
 							inslot={slots.Keypad[r * device.columns + c].action}
 							on:dragover={handleDragOver}
 							on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
@@ -385,11 +391,18 @@
 					{/each}
 				{/if}
 				<Key
-					context={{ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i, pinned: slots.Keypad[device.rows * device.columns + i]?.pinned ?? false }}
+					context={{
+						device: device.id,
+						profile: profile.id,
+						controller: "Keypad",
+						position: device.rows * device.columns + i,
+						pinned: slots.Keypad[device.rows * device.columns + i]?.pinned ?? false,
+					}}
 					inslot={slots.Keypad[device.rows * device.columns + i].action}
 					on:dragover={handleDragOver}
 					on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}
-					on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i, slots.Keypad[device.rows * device.columns + i]?.pinned ?? false)}
+					on:dragstart={(event) =>
+						handleDragStart(event, "Keypad", device.rows * device.columns + i, slots.Keypad[device.rows * device.columns + i]?.pinned ?? false)}
 					on:changed={refresh}
 					on:unpinned={refreshAfterUnpin}
 					on:notice={showNotice}

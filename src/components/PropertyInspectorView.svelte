@@ -174,7 +174,10 @@
 	// when the action is hidden by a page override.
 	$: instances = Array.from(
 		new Map(
-			[...collectInstances(profile.current_page), ...collectInstances(profile.pinned)].map((instance): [string, ActionInstance] => [instance.context, instance]),
+			[...collectInstances(profile.current_page), ...collectInstances(profile.pinned)].map((instance): [string, ActionInstance] => [
+				instance.context,
+				instance,
+			]),
 		).values(),
 	);
 
