@@ -146,12 +146,23 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 		let src = get_slot_mut(&source, &mut locks).await?;
 		if let Some(old) = src {
 			let _ = crate::events::outbound::will_appear::will_disappear(old, true).await;
+			if let Some(children) = &old.children {
+				for child in children {
+					let _ = crate::events::outbound::will_appear::will_disappear(child, false).await;
+					let _ = remove_dir_all(instance_images_dir(&child.context)).await;
+				}
+			}
 			let _ = remove_dir_all(instance_images_dir(&old.context)).await;
 		}
 		*src = None;
 	}
 
 	let _ = crate::events::outbound::will_appear::will_appear(&new).await;
+	if let Some(children) = &new.children {
+		for child in children {
+			let _ = crate::events::outbound::will_appear::will_appear(child).await;
+		}
+	}
 
 	save_profile_now(&destination.device, &mut locks).await?;
 
