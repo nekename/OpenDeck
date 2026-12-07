@@ -41,8 +41,14 @@
 		}
 	});
 
-	(async () => (devices = await invoke("get_devices")))();
-	listen("devices", ({ payload }: { payload: { [id: string]: DeviceInfo } }) => (devices = payload));
+	let gotEvent = false;
+	listen("devices", ({ payload }: { payload: { [id: string]: DeviceInfo } }) => {
+		gotEvent = true;
+		devices = payload;
+	}).then(async () => {
+		const current: { [id: string]: DeviceInfo } = await invoke("get_devices");
+		if (!gotEvent) devices = current;
+	});
 
 	let buildInfo: string;
 	(async () => (buildInfo = await invoke("get_build_info")))();
