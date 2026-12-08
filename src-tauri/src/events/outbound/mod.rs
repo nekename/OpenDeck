@@ -49,7 +49,7 @@ impl GenericInstancePayload {
 			coordinates,
 			controller: instance.context.controller.clone(),
 			state: instance.current_state,
-			isInMultiAction: instance.context.index != 0,
+			isInMultiAction: instance.context.index != 0 && instance.context.controller == "Keypad",
 		}
 	}
 
@@ -75,7 +75,7 @@ impl GenericInstancePayload {
 			coordinates,
 			controller: controller.to_owned(),
 			state: instance.current_state,
-			isInMultiAction: instance.context.index != 0,
+			isInMultiAction: instance.context.index != 0 && instance.context.controller == "Keypad",
 		}
 	}
 }
