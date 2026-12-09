@@ -79,6 +79,7 @@ pub async fn set_selected_profile(device: String, id: String) -> Result<(), Erro
 	store.save()?;
 
 	locks.device_stores.set_selected_profile(&device, id)?;
+	crate::tray::refresh();
 
 	Ok(())
 }
@@ -87,6 +88,7 @@ pub async fn set_selected_profile(device: String, id: String) -> Result<(), Erro
 pub async fn delete_profile(device: String, profile: String) {
 	let mut profile_stores = PROFILE_STORES.write().await;
 	profile_stores.delete_profile(&device, &profile);
+	crate::tray::refresh();
 }
 
 #[command]
@@ -97,6 +99,7 @@ pub async fn rename_profile(device: String, old_id: String, new_id: String, reta
 	}
 
 	locks.profile_stores.rename_profile(&DEVICES.get(&device).unwrap(), &old_id, &new_id, retain).await?;
+	crate::tray::refresh();
 
 	Ok(())
 }

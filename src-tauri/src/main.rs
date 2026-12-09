@@ -10,6 +10,7 @@ mod plugins;
 mod power_events;
 mod shared;
 mod store;
+mod tray;
 mod zip_extract;
 
 mod built_info {
@@ -24,7 +25,6 @@ use std::time::Duration;
 
 use tauri::{
 	AppHandle, Builder, Manager, WindowEvent,
-	menu::{IconMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem},
 	tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_log::{Target, TargetKind};
@@ -214,17 +214,8 @@ If you have already donated, thank you so much for your support!"#,
 			device_sleep::init_device_sleep();
 			power_events::init_power_events();
 
-			let label = IconMenuItemBuilder::with_id("label", PRODUCT_NAME)
-				.icon(app.default_window_icon().unwrap().clone())
-				.enabled(false)
-				.build(app)?;
-			let show = MenuItemBuilder::with_id("show", "Show").build(app)?;
-			let hide = MenuItemBuilder::with_id("hide", "Hide").build(app)?;
-			let restart = MenuItemBuilder::with_id("restart", "Restart").build(app)?;
-			let quit = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
-			let separator = PredefinedMenuItem::separator(app)?;
-			let menu = MenuBuilder::new(app).items(&[&label, &separator, &show, &hide, &separator, &restart, &quit]).build()?;
-			let _tray = TrayIconBuilder::with_id("opendeck")
+			let menu = tray::initial_menu(app.handle())?;
+			let _tray = TrayIconBuilder::with_id(tray::TRAY_ID)
 				.menu(&menu)
 				.icon(app.default_window_icon().unwrap().clone())
 				.show_menu_on_left_click(false)
@@ -240,6 +231,9 @@ If you have already donated, thank you so much for your support!"#,
 					}
 				})
 				.on_menu_event(move |app, event| {
+					if tray::handle_menu_event(app, event.id().as_ref()) {
+						return;
+					}
 					let _ = match event.id().as_ref() {
 						"show" => show_window(app),
 						"hide" => hide_window(app),
