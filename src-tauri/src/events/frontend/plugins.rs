@@ -110,6 +110,7 @@ pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<St
 		log::error!("Failed to unzip file: {}", error);
 		let _ = fs::rename(&temp, &actual).await;
 		let _ = initialise_plugin(actual, tx).await;
+		send_will_appear(&id).await;
 		return Err(anyhow::Error::from(error).into());
 	}
 	if let Err(error) = initialise_plugin(actual.clone(), tx.clone()).await {
@@ -117,9 +118,14 @@ pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<St
 		let _ = fs::remove_dir_all(&actual).await;
 		let _ = fs::rename(&temp, &actual).await;
 		let _ = initialise_plugin(actual, tx).await;
+		send_will_appear(&id).await;
 		return Err(error.into());
 	}
 	let _ = fs::remove_dir_all(config_dir.join("temp")).await;
+
+	// The new plugin process starts without knowing about the plugin's existing action
+	// instances, so tell it about them, as reloading a plugin does.
+	send_will_appear(&id).await;
 
 	use tauri_plugin_aptabase::EventTracker;
 	let _ = app.track_event("plugin_installed", Some(serde_json::json!({ "id": id.strip_suffix(".sdPlugin").unwrap_or(&id) })));
@@ -154,20 +160,25 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
 	Ok(())
 }
 
-#[command]
-pub async fn reload_plugin(app: AppHandle, id: String) {
-	let _ = deactivate_plugin(&app, &id).await;
-	let tx = (*app.state::<mpsc::Sender<SpawnRequest>>()).clone();
-	let _ = initialise_plugin(config_dir().join("plugins").join(&id), tx).await;
-
+/// Sends willAppear for every action instance of a plugin, e.g. after its process was restarted.
+async fn send_will_appear(id: &str) {
 	let locks = acquire_locks().await;
-	let all = locks.profile_stores.all_from_plugin(&id);
+	let all = locks.profile_stores.all_from_plugin(id);
 
 	for context in all {
 		if let Ok(Some(instance)) = get_instance(&context, &locks).await {
 			let _ = crate::events::outbound::will_appear::will_appear(instance).await;
 		}
 	}
+}
+
+#[command]
+pub async fn reload_plugin(app: AppHandle, id: String) {
+	let _ = deactivate_plugin(&app, &id).await;
+	let tx = (*app.state::<mpsc::Sender<SpawnRequest>>()).clone();
+	let _ = initialise_plugin(config_dir().join("plugins").join(&id), tx).await;
+
+	send_will_appear(&id).await;
 
 	if let Some(window) = app.get_webview_window("main") {
 		let _ = window.emit("plugin_reloaded", &id);

@@ -384,6 +384,7 @@ pub async fn deactivate_plugin(app: &AppHandle, uuid: &str) -> Result<(), anyhow
 				child.wait()?;
 			}
 		}
+		crate::events::forget_plugin_socket(uuid).await;
 		Ok(())
 	} else {
 		Err(anyhow!("instance of plugin {} not found", uuid))
