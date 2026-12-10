@@ -39,6 +39,12 @@
 	export let active: boolean = true;
 	export let scale: number = 1;
 	export let isTouchPoint: boolean = false;
+	export let isTouchPanelZone: boolean = false;
+	export let showButtonIndicator: boolean = false;
+	export let isCircle: boolean | undefined = undefined;
+	export let displayWidth: number | undefined = undefined;
+	export let displayHeight: number | undefined = undefined;
+	export let directSize: boolean = false;
 	let pressed: boolean = false;
 
 	let state: ActionState | undefined;
@@ -86,6 +92,15 @@
 	}
 
 	let contextMenuEl: HTMLDivElement;
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return {
+			destroy() {
+				node.remove();
+			},
+		};
+	}
+
 	async function contextMenu(event: MouseEvent | KeyboardEvent) {
 		event.preventDefault();
 		if (!active || !context) return;
@@ -190,15 +205,26 @@
 
 	$: accessibleLabel =
 		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
+	$: resolvedDisplayWidth = displayWidth ?? width;
+	$: resolvedDisplayHeight = displayHeight ?? height;
+	$: wrapperStyle = directSize
+		? `width: ${resolvedDisplayWidth}px; height: ${resolvedDisplayHeight}px;`
+		: `transform: scale(${(112 /* desired inner size */ / size) * scale});`;
+	$: canvasStyle = directSize ? "width: 100%; height: 100%;" : `margin: ${-((size + 3 * 2 /* border */ - 132) /* desired outer size */ / 2)}px;`;
+	$: isSelected = active && ((slot && $inspectedInstance == slot.context) || (context && $inspectedInstance == context));
+	$: showCanvasOutline = isSelected && (!isTouchPanelZone || slot != null);
+	$: roundedFull = isCircle ?? context?.controller == "Encoder";
 </script>
 
-<div class="relative" style={`transform: scale(${(112 /* desired inner size */ / size) * scale});`}>
+<div class="relative" style={wrapperStyle}>
 	<canvas
 		bind:this={canvas}
-		class="relative border-3 border-neutral-700 rounded-3xl outline-none outline-offset-2 outline-blue-500"
-		style={`margin: ${-((size + 3 * 2 /* border */ - 132) /* desired outer size */ / 2)}px;`}
-		class:outline-solid={active && ((slot && $inspectedInstance == slot.context) || (context && $inspectedInstance == context))}
-		class:rounded-full!={context?.controller == "Encoder"}
+		class="relative rounded-3xl outline-none outline-offset-2 outline-blue-500"
+		class:border-3={!isTouchPanelZone || slot != null}
+		class:border-neutral-700={!isTouchPanelZone || slot != null}
+		style={canvasStyle}
+		class:outline-solid={showCanvasOutline}
+		class:rounded-full!={roundedFull}
 		class:rounded-lg!={context?.controller == "Infobar"}
 		class:bg-black={slot != null}
 		{width}
@@ -228,7 +254,7 @@
 		on:focus={onfocus}
 		on:contextmenu={contextMenu}
 	/>
-	{#if isTouchPoint && !slot}
+	{#if (isTouchPoint || showButtonIndicator) && !slot && !isTouchPanelZone}
 		<div class="absolute left-1/4 top-1/2 w-1/2 border-t-4 border-neutral-700 pointer-events-none"></div>
 	{/if}
 </div>
@@ -236,7 +262,8 @@
 {#if $openContextMenu && $openContextMenu?.context == context}
 	<div
 		bind:this={contextMenuEl}
-		class="absolute w-32 font-semibold text-sm text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg divide-y divide-neutral-600! z-10"
+		use:portal
+		class="fixed w-32 font-semibold text-sm text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg divide-y divide-neutral-600! z-50"
 		style={`left: ${$openContextMenu.x}px; top: ${$openContextMenu.y}px;`}
 	>
 		{#if !slot}
@@ -262,5 +289,9 @@
 {/if}
 
 {#if slot && showEditor}
-	<InstanceEditor bind:instance={slot} bind:showEditor />
+	<div use:portal class="fixed inset-0 pointer-events-none z-40">
+		<div class="pointer-events-auto">
+			<InstanceEditor bind:instance={slot} bind:showEditor />
+		</div>
+	</div>
 {/if}
