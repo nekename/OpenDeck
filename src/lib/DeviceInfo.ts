@@ -30,9 +30,11 @@ export type DeviceLayoutCanvas = {
 	unit?: string;
 };
 
+export type DeviceLayoutSurfaceKind = "display" | "touchstrip" | "touchpanel";
+
 export type DeviceLayoutSurface = {
 	id: string;
-	kind?: "display" | "touchpanel";
+	kind?: DeviceLayoutSurfaceKind;
 	x: number;
 	y: number;
 	width: number;
@@ -51,6 +53,8 @@ export type RectDeviceLayoutControl = {
 	y: number;
 	width: number;
 	height: number;
+	pixelWidth?: number;
+	pixelHeight?: number;
 	surface?: string;
 };
 
@@ -61,5 +65,7 @@ export type CircleDeviceLayoutControl = {
 	cx: number;
 	cy: number;
 	r: number;
+	pixelWidth?: number;
+	pixelHeight?: number;
 	surface?: string;
 };

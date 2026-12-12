@@ -58,8 +58,8 @@
 	$: {
 		if (devices[value]) {
 			const canvas = getDeviceCanvasSize(devices[value]);
-			const idealWidth = canvas.width + 416;
-			const idealHeight = canvas.height + 384 + (buildInfo?.split("</summary>")[0]?.includes("darwin") ? 28 : 0);
+			const idealWidth = Math.min(canvas.width, 8 * 132) + 416;
+			const idealHeight = Math.min(canvas.height, 4 * 132) + 384 + (buildInfo?.split("</summary>")[0]?.includes("darwin") ? 28 : 0);
 			(async () => {
 				const width = Math.min(idealWidth, screen.availWidth);
 				const height = Math.min(idealHeight, screen.availHeight);

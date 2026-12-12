@@ -1,43 +1,44 @@
 # Device Layouts
 
-Plugins may optionally include explicit layout metadata when sending a `registerDevice` event. This is additive to the existing device registration payload; plugins that only send `rows`, `columns`, `encoders`, and `touchpoints` continue to use the legacy renderer.
+Device plugins may optionally include explicit physical layout metadata when sending a `registerDevice` event. This metadata is additive to the existing device registration payload; plugins that only send `rows`, `columns`, `encoders`, `touchpoints`, and `infobars` continue to use the legacy grid renderer.
 
-OpenDeck currently supports `layoutVersion: 1`. Layout payloads with another version are ignored and the device falls back to the legacy renderer.
+OpenDeck currently supports `layoutVersion: 1`. Payloads with an unsupported version or invalid canvas dimensions are ignored and fall back to the legacy renderer.
 
 ```json
 {
 	"event": "registerDevice",
 	"payload": {
-		"id": "FW-example-001",
-		"name": "Example Device",
+		"id": "dev-example-001",
+		"name": "Example Deck",
 		"rows": 2,
-		"columns": 4,
-		"encoders": 2,
-		"touchpoints": 1,
-		"type": 0,
+		"columns": 5,
+		"encoders": 4,
+		"touchpoints": 0,
+		"infobars": 0,
+		"type": 7,
 		"layoutVersion": 1,
 		"layout": {
-			"canvas": { "width": 520, "height": 320, "unit": "px" },
+			"canvas": { "width": 800, "height": 480, "unit": "px" },
 			"surfaces": [
 				{
 					"id": "keys",
 					"kind": "display",
-					"x": 80,
-					"y": 40,
-					"width": 360,
-					"height": 180,
-					"pixelWidth": 360,
-					"pixelHeight": 180
+					"x": 0,
+					"y": 0,
+					"width": 800,
+					"height": 320,
+					"pixelWidth": 800,
+					"pixelHeight": 320
 				},
 				{
-					"id": "touch",
-					"kind": "touchpanel",
-					"x": 80,
-					"y": 240,
-					"width": 360,
-					"height": 42,
+					"id": "touchstrip",
+					"kind": "touchstrip",
+					"x": 0,
+					"y": 344,
+					"width": 800,
+					"height": 130,
 					"pixelWidth": 800,
-					"pixelHeight": 100
+					"pixelHeight": 130
 				}
 			],
 			"controls": [
@@ -45,19 +46,25 @@ OpenDeck currently supports `layoutVersion: 1`. Layout payloads with another ver
 					"controller": "Keypad",
 					"position": 0,
 					"shape": "rect",
-					"x": 80,
-					"y": 40,
-					"width": 84,
-					"height": 84,
+					"x": 32,
+					"y": 24,
+					"width": 112,
+					"height": 112,
+					"pixelWidth": 112,
+					"pixelHeight": 112,
 					"surface": "keys"
 				},
 				{
 					"controller": "Encoder",
 					"position": 0,
-					"shape": "circle",
-					"cx": 122,
-					"cy": 300,
-					"r": 34
+					"shape": "rect",
+					"x": 0,
+					"y": 344,
+					"width": 200,
+					"height": 130,
+					"pixelWidth": 200,
+					"pixelHeight": 100,
+					"surface": "touchstrip"
 				}
 			]
 		}
@@ -65,8 +72,9 @@ OpenDeck currently supports `layoutVersion: 1`. Layout payloads with another ver
 }
 ```
 
-The `canvas` defines the coordinate system used by `surfaces` and `controls`.
+## Schema notes
 
-`surfaces` are optional display or touch-panel regions. Supported surface kinds are `display` and `touchpanel`. Display surfaces are metadata for grouping controls. Touch-panel surfaces are drawn so users can see the interactive region.
-
-`controls` define the actual droppable controls. Supported controllers are `Keypad` and `Encoder`. Unsupported controllers are ignored by the current renderer.
+- `canvas`: defines the logical coordinate system shared by `surfaces` and `controls`.
+- `surfaces`: optional physical regions. `kind` accepts `"display"` or `"touchstrip"` (`"touchpanel"` is also accepted as a backwards-compatible alias).
+- `controls`: droppable controls (`Keypad`, `Encoder`, `Infobar`) in either `"rect"` (`x`, `y`, `width`, `height`) or `"circle"` (`cx`, `cy`, `r`) shape. Optional `pixelWidth` / `pixelHeight` overrides allow non-square or mixed-resolution controls (including display-backed encoders) to declare their render resolution independently of layout size; when omitted, render resolution falls back proportionally to the referenced surface's `pixelWidth` / `pixelHeight` if set.
+- `position` stability: OpenDeck keys profile slots by `(controller, position)` rather than visual `(x, y)` coordinates, so plugins upgrading from legacy grid registration to `layoutVersion: 1` preserve existing user profiles automatically as long as `position` indices remain unchanged.

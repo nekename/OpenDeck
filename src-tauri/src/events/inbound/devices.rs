@@ -19,16 +19,18 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 		}
 
 		event.payload.device.plugin = uuid.to_owned();
-		let _ = crate::events::outbound::devices::device_did_connect(&event.payload.device.id, (&event.payload.device).into()).await;
-		let device_descriptor: crate::shared::DeviceDescriptor = event.payload.clone().into();
-		DEVICES.insert(event.payload.device.id.clone(), device_descriptor);
-		let _ = crate::events::outbound::devices::set_device_brightness(&event.payload.device.id, crate::store::get_settings().value.brightness).await;
-		let _ = crate::device_sleep::apply_initial_device_sleep(&event.payload.device.id).await;
+		let device_id = event.payload.device.id.clone();
+		let device_name = event.payload.device.name.clone();
+		let _ = crate::events::outbound::devices::device_did_connect(&device_id, (&event.payload.device).into()).await;
+		let descriptor: crate::shared::DeviceDescriptor = event.payload.into();
+		DEVICES.insert(device_id.clone(), descriptor);
+		let _ = crate::events::outbound::devices::set_device_brightness(&device_id, crate::store::get_settings().value.brightness).await;
+		let _ = crate::device_sleep::apply_initial_device_sleep(&device_id).await;
 		crate::events::frontend::update_devices().await;
 
 		let mut locks = crate::store::profiles::acquire_locks_mut().await;
-		let selected_profile = locks.device_stores.get_selected_profile(&event.payload.device.id)?;
-		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload.device.id).unwrap(), &selected_profile)?;
+		let selected_profile = locks.device_stores.get_selected_profile(&device_id)?;
+		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&device_id).unwrap(), &selected_profile)?;
 		for instance in profile
 			.value
 			.keys
@@ -41,10 +43,7 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 		}
 
 		use tauri_plugin_aptabase::EventTracker;
-		let _ = crate::APP_HANDLE
-			.get()
-			.unwrap()
-			.track_event("device_registered", Some(serde_json::json!({ "name": event.payload.device.name })));
+		let _ = crate::APP_HANDLE.get().unwrap().track_event("device_registered", Some(serde_json::json!({ "name": device_name })));
 
 		Ok(())
 	} else {

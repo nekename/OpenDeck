@@ -48,7 +48,7 @@ pub struct DeviceInfo {
 pub const DEVICE_LAYOUT_VERSION: u8 = 1;
 
 #[serde_inline_default]
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLayout {
 	pub canvas: DeviceLayoutCanvas,
@@ -57,7 +57,7 @@ pub struct DeviceLayout {
 	pub controls: Vec<DeviceLayoutControl>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLayoutCanvas {
 	pub width: u16,
@@ -66,7 +66,7 @@ pub struct DeviceLayoutCanvas {
 	pub unit: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLayoutSurface {
 	pub id: String,
@@ -82,17 +82,18 @@ pub struct DeviceLayoutSurface {
 	pub pixel_height: Option<u16>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum DeviceLayoutSurfaceKind {
 	#[serde(rename = "display")]
 	Display,
-	#[serde(rename = "touchpanel")]
-	TouchPanel,
+	#[serde(rename = "touchstrip", alias = "touchpanel")]
+	TouchStrip,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "shape", rename_all = "camelCase")]
 pub enum DeviceLayoutControl {
+	#[serde(rename_all = "camelCase")]
 	Rect {
 		controller: String,
 		position: u8,
@@ -101,8 +102,13 @@ pub enum DeviceLayoutControl {
 		width: u16,
 		height: u16,
 		#[serde(default)]
+		pixel_width: Option<u16>,
+		#[serde(default)]
+		pixel_height: Option<u16>,
+		#[serde(default)]
 		surface: Option<String>,
 	},
+	#[serde(rename_all = "camelCase")]
 	Circle {
 		controller: String,
 		position: u8,
@@ -110,12 +116,16 @@ pub enum DeviceLayoutControl {
 		cy: u16,
 		r: u16,
 		#[serde(default)]
+		pixel_width: Option<u16>,
+		#[serde(default)]
+		pixel_height: Option<u16>,
+		#[serde(default)]
 		surface: Option<String>,
 	},
 }
 
-/// Rich device registration payload. The flattened shape preserves compatibility
-/// with existing plugins that already send top-level device fields.
+/// Rich device registration payload. Flattened `DeviceInfo` preserves full
+/// wire compatibility with existing plugins that send only top-level fields.
 #[serde_inline_default]
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,10 +153,13 @@ pub struct DeviceDescriptor {
 
 impl From<DeviceRegistration> for DeviceDescriptor {
 	fn from(value: DeviceRegistration) -> Self {
-		let layout = if value.layout_version == Some(DEVICE_LAYOUT_VERSION) { value.layout } else { None };
+		let layout = match (value.layout_version, value.layout) {
+			(Some(DEVICE_LAYOUT_VERSION), Some(layout)) if layout.canvas.width > 0 && layout.canvas.height > 0 => Some(layout),
+			_ => None,
+		};
 		Self {
 			device: value.device,
-			layout_version: value.layout_version,
+			layout_version: layout.as_ref().map(|_| DEVICE_LAYOUT_VERSION),
 			layout,
 		}
 	}
@@ -616,3 +629,87 @@ pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::n
 	);
 	RwLock::new(hashmap)
 });
+
+#[cfg(test)]
+mod layout_tests {
+	use super::*;
+
+	#[test]
+	fn deserialises_legacy_registration_without_layout() {
+		let json = r#"{
+			"id": "dev-test",
+			"name": "Example Deck",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 4,
+			"type": 7
+		}"#;
+		let registration: DeviceRegistration = serde_json::from_str(json).unwrap();
+		let descriptor = DeviceDescriptor::from(registration);
+		assert_eq!(descriptor.id, "dev-test");
+		assert_eq!(descriptor.rows, 2);
+		assert_eq!(descriptor.columns, 5);
+		assert!(descriptor.layout.is_none());
+		assert!(descriptor.layout_version.is_none());
+	}
+
+	#[test]
+	fn deserialises_layout_v1_with_touchstrip_and_touchpanel_alias() {
+		let json = r#"{
+			"id": "dev-test",
+			"name": "Example Deck",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 4,
+			"type": 7,
+			"layoutVersion": 1,
+			"layout": {
+				"canvas": { "width": 800, "height": 480, "unit": "px" },
+				"surfaces": [
+					{ "id": "keys", "kind": "display", "x": 0, "y": 0, "width": 800, "height": 320 },
+					{ "id": "strip", "kind": "touchpanel", "x": 0, "y": 344, "width": 800, "height": 130, "pixelWidth": 800, "pixelHeight": 130 }
+				],
+				"controls": [
+					{ "controller": "Keypad", "position": 0, "shape": "rect", "x": 32, "y": 24, "width": 112, "height": 112, "pixelWidth": 112, "pixelHeight": 112, "surface": "keys" },
+					{ "controller": "Encoder", "position": 0, "shape": "rect", "x": 0, "y": 344, "width": 200, "height": 130, "surface": "strip" }
+				]
+			}
+		}"#;
+		let registration: DeviceRegistration = serde_json::from_str(json).unwrap();
+		let descriptor = DeviceDescriptor::from(registration);
+		assert_eq!(descriptor.layout_version, Some(DEVICE_LAYOUT_VERSION));
+		let layout = descriptor.layout.expect("layout should be kept for v1");
+		assert_eq!(layout.canvas.width, 800);
+		assert_eq!(layout.surfaces[1].kind, Some(DeviceLayoutSurfaceKind::TouchStrip));
+		assert_eq!(layout.controls.len(), 2);
+	}
+
+	#[test]
+	fn ignores_unsupported_layout_version_and_zero_canvas() {
+		let unsupported = r#"{
+			"id": "dev-test",
+			"name": "Test",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 0,
+			"type": 0,
+			"layoutVersion": 99,
+			"layout": { "canvas": { "width": 800, "height": 480 }, "controls": [] }
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(unsupported).unwrap());
+		assert!(desc.layout.is_none());
+
+		let zero_canvas = r#"{
+			"id": "dev-test",
+			"name": "Test",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 0,
+			"type": 0,
+			"layoutVersion": 1,
+			"layout": { "canvas": { "width": 0, "height": 480 }, "controls": [] }
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(zero_canvas).unwrap());
+		assert!(desc.layout.is_none());
+	}
+}
