@@ -11,7 +11,8 @@ export function isValidDeviceLayout(value: unknown): value is DeviceLayout {
 		Number.isFinite(candidate.canvas?.height) &&
 		candidate.canvas.width > 0 &&
 		candidate.canvas.height > 0 &&
-		Array.isArray(candidate.controls)
+		Array.isArray(candidate.controls) &&
+		candidate.controls.length > 0
 	);
 }
 

@@ -289,7 +289,7 @@
 {/if}
 
 {#if slot && showEditor}
-	<div use:portal class="fixed inset-0 pointer-events-none z-40">
+	<div use:portal class="fixed inset-0 pointer-events-none z-20">
 		<div class="pointer-events-auto">
 			<InstanceEditor bind:instance={slot} bind:showEditor />
 		</div>

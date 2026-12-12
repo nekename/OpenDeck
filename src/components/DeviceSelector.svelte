@@ -14,23 +14,29 @@
 	export let value: string;
 	export let selectedProfiles: { [id: string]: Profile } = {};
 
-	let registered: string[] = [];
+	let registered: Record<string, string> = {};
 	$: {
 		if (!value || !devices[value]) value = Object.keys(devices).sort()[0];
 		for (const [id, device] of Object.entries(devices)) {
-			if (!registered.includes(id)) {
+			const slotSignature = `${device.rows}:${device.columns}:${device.encoders}:${device.touchpoints}:${device.infobars}`;
+			if (!(id in registered)) {
 				(async () => {
 					let profile: Profile = await invoke("get_selected_profile", { device: device.id });
 					selectedProfiles[id] = profile;
 					await invoke("set_selected_profile", { device: id, id: profile.id });
 				})();
-				registered.push(id);
+				registered[id] = slotSignature;
+			} else if (registered[id] != slotSignature) {
+				(async () => {
+					selectedProfiles[id] = await invoke("get_selected_profile", { device: device.id });
+				})();
+				registered[id] = slotSignature;
 			}
 		}
 	}
 
 	export function reloadProfiles() {
-		registered = [];
+		registered = {};
 	}
 
 	listen("switch_profile", async ({ payload }: { payload: { device: string; profile: string } }) => {

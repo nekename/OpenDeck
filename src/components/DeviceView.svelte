@@ -106,11 +106,13 @@
 
 	$: overflowsX = Math.max(device.columns, device.encoders, device.touchpoints) > 8;
 	$: overflowsY = device.rows + Math.min(device.encoders, 1) + Math.min(device.touchpoints, 1) > 4;
-	$: explicitLayout = getExplicitLayout(device);
-	$: explicitControls = (explicitLayout?.controls ?? []).filter(isSupportedControl);
+	$: candidateExplicitLayout = getExplicitLayout(device);
+	$: explicitControls = filterExplicitControls(candidateExplicitLayout?.controls ?? [], profile);
+	$: explicitLayout = candidateExplicitLayout && explicitControls.length > 0 ? candidateExplicitLayout : undefined;
 	$: explicitNavigationRows = buildNavigationRows(explicitControls);
 	$: navigationOrderedControls = explicitNavigationRows.flat();
 	$: surfaceLookup = new Map((explicitLayout?.surfaces ?? []).map((surface) => [surface.id, surface]));
+	$: selectedTouchStripSurfaces = getSelectedTouchStripSurfaces(explicitLayout, explicitControls, $inspectedInstance, device.id, profile.id);
 	let layoutViewportWidth = 0;
 	let layoutViewportHeight = 0;
 	$: explicitScale = explicitLayout ? calculateLayoutScale(explicitLayout, layoutViewportWidth, layoutViewportHeight) : 1;
@@ -126,6 +128,13 @@
 				...(device.encoders > 0 ? [device.encoders] : []),
 				...(device.touchpoints > 0 || device.infobars > 0 ? [device.touchpoints + device.infobars] : []),
 			];
+	$: if (gridRowLengths.length === 0) {
+		focusedRow = 0;
+		focusedCol = 0;
+	} else {
+		focusedRow = Math.min(focusedRow, gridRowLengths.length - 1);
+		focusedCol = Math.min(focusedCol, Math.max(0, gridRowLengths[focusedRow] - 1));
+	}
 	$: encoderRowIndex = device.rows;
 	$: touchpointRowIndex = device.rows + (device.encoders > 0 ? 1 : 0);
 	$: keypadRowWidth = device.columns * 132;
@@ -197,9 +206,26 @@
 		[focusedRow, focusedCol] = rowColFromFlatIndex(index);
 	}
 
-	function isSupportedControl(control: DeviceLayoutControl): boolean {
+	function isControlInBounds(control: DeviceLayoutControl, activeProfile: Profile): boolean {
 		const bounds = getControlBounds(control);
-		return (control.controller == "Keypad" || control.controller == "Encoder" || control.controller == "Infobar") && bounds.width > 0 && bounds.height > 0;
+		if (bounds.width <= 0 || bounds.height <= 0 || control.position < 0) return false;
+		if (control.controller == "Encoder") return control.position < activeProfile.sliders.length;
+		if (control.controller == "Infobar") return control.position < activeProfile.infobars.length;
+		if (control.controller == "Keypad") return control.position < activeProfile.keys.length;
+		return false;
+	}
+
+	function filterExplicitControls(controls: DeviceLayoutControl[], activeProfile: Profile): DeviceLayoutControl[] {
+		const seen = new Set<string>();
+		const result: DeviceLayoutControl[] = [];
+		for (const control of controls) {
+			if (!isControlInBounds(control, activeProfile)) continue;
+			const key = `${control.controller}:${control.position}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			result.push(control);
+		}
+		return result;
 	}
 
 	function calculateLayoutScale(layout: DeviceLayout, viewportWidth: number, viewportHeight: number): number {
@@ -220,10 +246,13 @@
 	}
 
 	function buildNavigationRows(controls: DeviceLayoutControl[]): DeviceLayoutControl[][] {
+		if (controls.length === 0) return [];
+		const minHeight = Math.min(...controls.map((control) => getControlBounds(control).height));
+		const rowTolerance = Math.max(1, Math.min(DEVICE_LAYOUT_ROW_TOLERANCE, minHeight * 0.4));
 		const sorted = [...controls].sort((a, b) => controlCenterY(a) - controlCenterY(b) || controlCenterX(a) - controlCenterX(b));
 		const rows: DeviceLayoutControl[][] = [];
 		for (const control of sorted) {
-			const row = rows.find((candidate) => Math.abs(controlCenterY(candidate[0]) - controlCenterY(control)) <= DEVICE_LAYOUT_ROW_TOLERANCE);
+			const row = rows.find((candidate) => Math.abs(controlCenterY(candidate[0]) - controlCenterY(control)) <= rowTolerance);
 			if (row) row.push(control);
 			else rows.push([control]);
 		}
@@ -280,20 +309,30 @@
 		return `${$t("device_view.key")} ${control.position + 1}`;
 	}
 
-	function selectedTouchStripSurfaces(): DeviceLayoutSurface[] {
-		if (!explicitLayout) return [];
+	function getSelectedTouchStripSurfaces(
+		layout: DeviceLayout | undefined,
+		controls: DeviceLayoutControl[],
+		inspected: string | Context | null,
+		deviceId: string,
+		profileId: string,
+	): DeviceLayoutSurface[] {
+		if (!layout || !inspected) return [];
 		const selectedSurfaces = new Set<string>();
-		for (const control of explicitControls) {
+		for (const control of controls) {
 			if (!isTouchStripControl(control) || !control.surface) continue;
-			const context = `${device.id}.${profile.id}.Keypad.${control.position}.0`;
+			const context = `${deviceId}.${profileId}.Keypad.${control.position}.0`;
 			if (
-				$inspectedInstance == context ||
-				JSON.stringify($inspectedInstance) == JSON.stringify({ device: device.id, profile: profile.id, controller: "Keypad", position: control.position })
+				inspected == context ||
+				(typeof inspected !== "string" &&
+					inspected.device == deviceId &&
+					inspected.profile == profileId &&
+					inspected.controller == "Keypad" &&
+					inspected.position == control.position)
 			) {
 				selectedSurfaces.add(control.surface);
 			}
 		}
-		return (explicitLayout.surfaces ?? []).filter((surface) => selectedSurfaces.has(surface.id));
+		return (layout.surfaces ?? []).filter((surface) => surface.width > 0 && surface.height > 0 && selectedSurfaces.has(surface.id));
 	}
 </script>
 
@@ -320,74 +359,79 @@
 		{#if explicitLayout}
 			<div
 				class="relative shrink-0"
-				style={`width: ${explicitLayout.canvas.width}px; height: ${explicitLayout.canvas.height}px; transform: scale(${explicitScale}); transform-origin: center;`}
-				role="rowgroup"
+				style={`width: ${explicitLayout.canvas.width * explicitScale}px; height: ${explicitLayout.canvas.height * explicitScale}px;`}
 			>
-				{#each (explicitLayout.surfaces ?? []).filter(isTouchStripSurface) as surface}
-					<div class="device-layout-surface device-layout-surface-touchpanel" style={surfaceStyle(surface)} aria-hidden="true"></div>
-				{/each}
-				{#each selectedTouchStripSurfaces() as surface}
-					<div class="device-layout-surface device-layout-surface-selected" style={surfaceStyle(surface)} aria-hidden="true"></div>
-				{/each}
+				<div
+					class="relative"
+					style={`width: ${explicitLayout.canvas.width}px; height: ${explicitLayout.canvas.height}px; transform: scale(${explicitScale}); transform-origin: top left;`}
+					role="rowgroup"
+				>
+					{#each (explicitLayout.surfaces ?? []).filter((surface) => surface.width > 0 && surface.height > 0 && isTouchStripSurface(surface)) as surface}
+						<div class="device-layout-surface device-layout-surface-touchpanel" style={surfaceStyle(surface)} aria-hidden="true"></div>
+					{/each}
+					{#each selectedTouchStripSurfaces as surface}
+						<div class="device-layout-surface device-layout-surface-selected" style={surfaceStyle(surface)} aria-hidden="true"></div>
+					{/each}
 
-				{#each navigationOrderedControls as control, index}
-					<div class="absolute" style={controlStyle(control)}>
-						{#if control.controller == "Encoder"}
-							<Key
-								context={{ device: device.id, profile: profile.id, controller: "Encoder", position: control.position }}
-								bind:inslot={profile.sliders[control.position]}
-								on:dragover={handleDragOver}
-								on:drop={(event) => handleDrop(event, "Encoder", control.position)}
-								on:dragstart={(event) => handleDragStart(event, "Encoder", control.position)}
-								{handlePaste}
-								width={controlRenderWidth(control)}
-								height={controlRenderHeight(control)}
-								displayWidth={getControlBounds(control).width}
-								displayHeight={getControlBounds(control).height}
-								directSize
-								isCircle={control.shape == "circle"}
-								label={controlLabel(control)}
-								tabindex={flatIndexFromRowCol(focusedRow, focusedCol) === index ? 0 : -1}
-							/>
-						{:else if control.controller == "Infobar"}
-							<Key
-								context={{ device: device.id, profile: profile.id, controller: "Infobar", position: control.position }}
-								bind:inslot={profile.infobars[control.position]}
-								on:dragover={handleDragOver}
-								on:drop={(event) => handleDrop(event, "Infobar", control.position)}
-								on:dragstart={(event) => handleDragStart(event, "Infobar", control.position)}
-								{handlePaste}
-								width={controlRenderWidth(control)}
-								height={controlRenderHeight(control)}
-								displayWidth={getControlBounds(control).width}
-								displayHeight={getControlBounds(control).height}
-								directSize
-								label={controlLabel(control)}
-								tabindex={flatIndexFromRowCol(focusedRow, focusedCol) === index ? 0 : -1}
-							/>
-						{:else}
-							<Key
-								context={{ device: device.id, profile: profile.id, controller: "Keypad", position: control.position }}
-								bind:inslot={profile.keys[control.position]}
-								on:dragover={handleDragOver}
-								on:drop={(event) => handleDrop(event, "Keypad", control.position)}
-								on:dragstart={(event) => handleDragStart(event, "Keypad", control.position)}
-								{handlePaste}
-								width={controlRenderWidth(control)}
-								height={controlRenderHeight(control)}
-								displayWidth={getControlBounds(control).width}
-								displayHeight={getControlBounds(control).height}
-								directSize
-								isCircle={control.shape == "circle"}
-								isTouchPoint={isTouchStripControl(control)}
-								isTouchPanelZone={isTouchStripControl(control)}
-								showButtonIndicator={showButtonIndicator(control)}
-								label={controlLabel(control)}
-								tabindex={flatIndexFromRowCol(focusedRow, focusedCol) === index ? 0 : -1}
-							/>
-						{/if}
-					</div>
-				{/each}
+					{#each navigationOrderedControls as control, index}
+						<div class="absolute" style={controlStyle(control)}>
+							{#if control.controller == "Encoder"}
+								<Key
+									context={{ device: device.id, profile: profile.id, controller: "Encoder", position: control.position }}
+									bind:inslot={profile.sliders[control.position]}
+									on:dragover={handleDragOver}
+									on:drop={(event) => handleDrop(event, "Encoder", control.position)}
+									on:dragstart={(event) => handleDragStart(event, "Encoder", control.position)}
+									{handlePaste}
+									width={controlRenderWidth(control)}
+									height={controlRenderHeight(control)}
+									displayWidth={getControlBounds(control).width}
+									displayHeight={getControlBounds(control).height}
+									directSize
+									isCircle={control.shape == "circle"}
+									label={controlLabel(control)}
+									tabindex={flatIndexFromRowCol(focusedRow, focusedCol) === index ? 0 : -1}
+								/>
+							{:else if control.controller == "Infobar"}
+								<Key
+									context={{ device: device.id, profile: profile.id, controller: "Infobar", position: control.position }}
+									bind:inslot={profile.infobars[control.position]}
+									on:dragover={handleDragOver}
+									on:drop={(event) => handleDrop(event, "Infobar", control.position)}
+									on:dragstart={(event) => handleDragStart(event, "Infobar", control.position)}
+									{handlePaste}
+									width={controlRenderWidth(control)}
+									height={controlRenderHeight(control)}
+									displayWidth={getControlBounds(control).width}
+									displayHeight={getControlBounds(control).height}
+									directSize
+									label={controlLabel(control)}
+									tabindex={flatIndexFromRowCol(focusedRow, focusedCol) === index ? 0 : -1}
+								/>
+							{:else}
+								<Key
+									context={{ device: device.id, profile: profile.id, controller: "Keypad", position: control.position }}
+									bind:inslot={profile.keys[control.position]}
+									on:dragover={handleDragOver}
+									on:drop={(event) => handleDrop(event, "Keypad", control.position)}
+									on:dragstart={(event) => handleDragStart(event, "Keypad", control.position)}
+									{handlePaste}
+									width={controlRenderWidth(control)}
+									height={controlRenderHeight(control)}
+									displayWidth={getControlBounds(control).width}
+									displayHeight={getControlBounds(control).height}
+									directSize
+									isCircle={control.shape == "circle"}
+									isTouchPoint={isTouchStripControl(control)}
+									isTouchPanelZone={isTouchStripControl(control)}
+									showButtonIndicator={showButtonIndicator(control)}
+									label={controlLabel(control)}
+									tabindex={flatIndexFromRowCol(focusedRow, focusedCol) === index ? 0 : -1}
+								/>
+							{/if}
+						</div>
+					{/each}
+				</div>
 			</div>
 		{:else}
 			<div class="flex flex-col" role="rowgroup">

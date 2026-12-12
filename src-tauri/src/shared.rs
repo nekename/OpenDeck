@@ -124,6 +124,32 @@ pub enum DeviceLayoutControl {
 	},
 }
 
+impl DeviceLayoutControl {
+	fn controller_and_position(&self) -> (&str, u8) {
+		match self {
+			Self::Rect { controller, position, .. } | Self::Circle { controller, position, .. } => (controller.as_str(), *position),
+		}
+	}
+
+	fn is_valid_for(&self, device: &DeviceInfo) -> bool {
+		let has_geometry = match self {
+			Self::Rect { width, height, .. } => *width > 0 && *height > 0,
+			Self::Circle { r, .. } => *r > 0,
+		};
+		if !has_geometry {
+			return false;
+		}
+		let (controller, position) = self.controller_and_position();
+		let pos = position as usize;
+		match controller {
+			"Keypad" => pos < (device.rows as usize) * (device.columns as usize) + (device.touchpoints as usize),
+			"Encoder" => pos < device.encoders as usize,
+			"Infobar" => pos < device.infobars as usize,
+			_ => false,
+		}
+	}
+}
+
 /// Rich device registration payload. Flattened `DeviceInfo` preserves full
 /// wire compatibility with existing plugins that send only top-level fields.
 #[serde_inline_default]
@@ -154,7 +180,18 @@ pub struct DeviceDescriptor {
 impl From<DeviceRegistration> for DeviceDescriptor {
 	fn from(value: DeviceRegistration) -> Self {
 		let layout = match (value.layout_version, value.layout) {
-			(Some(DEVICE_LAYOUT_VERSION), Some(layout)) if layout.canvas.width > 0 && layout.canvas.height > 0 => Some(layout),
+			(Some(DEVICE_LAYOUT_VERSION), Some(mut layout)) if layout.canvas.width > 0 && layout.canvas.height > 0 => {
+				layout.surfaces.retain(|surface| surface.width > 0 && surface.height > 0);
+				let mut seen = std::collections::HashSet::new();
+				layout.controls.retain(|control| {
+					if !control.is_valid_for(&value.device) {
+						return false;
+					}
+					let (controller, position) = control.controller_and_position();
+					seen.insert((controller.to_owned(), position))
+				});
+				(!layout.controls.is_empty()).then_some(layout)
+			}
 			_ => None,
 		};
 		Self {
@@ -711,5 +748,57 @@ mod layout_tests {
 		}"#;
 		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(zero_canvas).unwrap());
 		assert!(desc.layout.is_none());
+
+		let empty_controls = r#"{
+			"id": "dev-test",
+			"name": "Test",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 0,
+			"type": 0,
+			"layoutVersion": 1,
+			"layout": { "canvas": { "width": 800, "height": 480 }, "controls": [] }
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(empty_controls).unwrap());
+		assert!(desc.layout.is_none());
+	}
+
+	#[test]
+	fn deduplicates_and_filters_out_of_bounds_or_zero_size_controls() {
+		let json = r#"{
+			"id": "dev-modular",
+			"name": "Modular Test",
+			"rows": 1,
+			"columns": 2,
+			"encoders": 1,
+			"touchpoints": 1,
+			"infobars": 0,
+			"type": 7,
+			"layoutVersion": 1,
+			"layout": {
+				"canvas": { "width": 400, "height": 200, "unit": "px" },
+				"surfaces": [
+					{ "id": "zero", "kind": "touchstrip", "x": 0, "y": 0, "width": 0, "height": 40 },
+					{ "id": "strip", "kind": "touchstrip", "x": 0, "y": 100, "width": 400, "height": 80 }
+				],
+				"controls": [
+					{ "controller": "Keypad", "position": 0, "shape": "rect", "x": 10, "y": 10, "width": 80, "height": 80 },
+					{ "controller": "Keypad", "position": 0, "shape": "rect", "x": 100, "y": 10, "width": 80, "height": 80 },
+					{ "controller": "Keypad", "position": 2, "shape": "circle", "cx": 200, "cy": 50, "r": 20 },
+					{ "controller": "Keypad", "position": 3, "shape": "rect", "x": 250, "y": 10, "width": 80, "height": 80 },
+					{ "controller": "Encoder", "position": 0, "shape": "circle", "cx": 50, "cy": 150, "r": 0 },
+					{ "controller": "Encoder", "position": 0, "shape": "circle", "cx": 50, "cy": 150, "r": 25 },
+					{ "controller": "Infobar", "position": 0, "shape": "rect", "x": 100, "y": 120, "width": 200, "height": 40 }
+				]
+			}
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(json).unwrap());
+		let layout = desc.layout.expect("valid controls should remain");
+		assert_eq!(layout.surfaces.len(), 1);
+		assert_eq!(layout.surfaces[0].id, "strip");
+		assert_eq!(layout.controls.len(), 3);
+		assert_eq!(layout.controls[0].controller_and_position(), ("Keypad", 0));
+		assert_eq!(layout.controls[1].controller_and_position(), ("Keypad", 2));
+		assert_eq!(layout.controls[2].controller_and_position(), ("Encoder", 0));
 	}
 }
