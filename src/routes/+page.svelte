@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
+	import type { DeviceDescriptor } from "$lib/DeviceInfo";
 	import type { Profile } from "$lib/Profile";
 
 	import { initPortBase } from "$lib/ports";
@@ -16,7 +16,7 @@
 	import PropertyInspectorView from "../components/PropertyInspectorView.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
 
-	let devices: { [id: string]: DeviceInfo } = {};
+	let devices: { [id: string]: DeviceDescriptor } = {};
 	let selectedDevice: string;
 	let selectedProfiles: { [id: string]: Profile } = {};
 
