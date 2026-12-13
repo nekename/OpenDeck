@@ -11,11 +11,34 @@
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
+	import { listen } from "@tauri-apps/api/event";
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
 
 	export let selectedDevice: string;
+
+	type UpdateStateEvent = { context: string; contents: ActionInstance | null };
+	type InstanceRequest = () => Promise<ActionInstance | null>;
+
+	// Creating or moving an instance sends willAppear to its plugin before the backend replies.
+	// If the plugin sets its image or title straight away, that update_state event can arrive first,
+	// and the reply still holds the instance as it was before the change. Prefer the newest update_state.
+	async function withLatestState(destination: Context, request: InstanceRequest): Promise<ActionInstance | null> {
+		const target = `${destination.device}.${destination.profile}.${destination.controller}.${destination.position}.0`;
+		let latest: ActionInstance | null = null;
+
+		const unlisten = await listen<UpdateStateEvent>("update_state", ({ payload }) => {
+			if (payload.context == target) latest = payload.contents;
+		});
+
+		try {
+			const response = await request();
+			return response && latest ? latest : response;
+		} finally {
+			unlisten();
+		}
+	}
 
 	function handleDragStart({ dataTransfer }: DragEvent, controller: string, position: number) {
 		if (!dataTransfer) return;
@@ -39,17 +62,16 @@
 			if (array[position]) {
 				return;
 			}
-			array[position] = await invoke("create_instance", { context, action });
+			const create: InstanceRequest = () => invoke("create_instance", { context, action });
+			array[position] = await withLatestState(context, create);
 			profile = profile;
 		} else if (dataTransfer?.getData("controller")) {
 			let oldController = dataTransfer?.getData("controller");
 			let oldArray = oldController == "Encoder" ? profile.sliders : oldController == "Infobar" ? profile.infobars : profile.keys;
 			let oldPosition = parseInt(dataTransfer?.getData("position"));
-			let response: ActionInstance = await invoke("move_instance", {
-				source: { device: device.id, profile: profile.id, controller: oldController, position: oldPosition },
-				destination: context,
-				retain: false,
-			});
+			const source = { device: device.id, profile: profile.id, controller: oldController, position: oldPosition };
+			const move: InstanceRequest = () => invoke("move_instance", { source, destination: context, retain: false });
+			let response = await withLatestState(context, move);
 			if (response) {
 				array[position] = response;
 				oldArray[oldPosition] = null;
@@ -63,12 +85,14 @@
 
 		if (item.type == "action") {
 			if (array[destination.position]) return;
-			array[destination.position] = await invoke("create_instance", { context: destination, action: item.action });
+			const create: InstanceRequest = () => invoke("create_instance", { context: destination, action: item.action });
+			array[destination.position] = await withLatestState(destination, create);
 			profile = profile;
 			return;
 		}
 
-		let response: ActionInstance = await invoke("move_instance", { source: item.source, destination, retain: true });
+		const move: InstanceRequest = () => invoke("move_instance", { source: item.source, destination, retain: true });
+		let response = await withLatestState(destination, move);
 		if (response) {
 			array[destination.position] = response;
 			profile = profile;
