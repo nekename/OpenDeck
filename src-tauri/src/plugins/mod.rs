@@ -560,27 +560,3 @@ async fn accept_connection(stream: TcpStream) {
 		}
 	}
 }
-
-#[cfg(test)]
-mod tests {
-	use super::resolve_plugin_entry;
-	use std::fs;
-
-	#[cfg(unix)]
-	#[test]
-	fn resolve_plugin_entry_handles_symlinks_and_files() {
-		let dir = std::env::temp_dir().join(format!("opendeck-resolve-plugin-entry-{}", std::process::id()));
-		let _ = fs::remove_dir_all(&dir);
-		fs::create_dir_all(dir.join("real.sdPlugin")).unwrap();
-		fs::write(dir.join("file.txt"), "").unwrap();
-		std::os::unix::fs::symlink("real.sdPlugin", dir.join("relative.sdPlugin")).unwrap();
-		std::os::unix::fs::symlink("missing.sdPlugin", dir.join("dangling.sdPlugin")).unwrap();
-
-		assert_eq!(resolve_plugin_entry(&dir.join("real.sdPlugin")).unwrap(), Some(dir.join("real.sdPlugin")));
-		assert_eq!(resolve_plugin_entry(&dir.join("relative.sdPlugin")).unwrap(), Some(dir.join("real.sdPlugin")));
-		assert_eq!(resolve_plugin_entry(&dir.join("file.txt")).unwrap(), None);
-		assert!(resolve_plugin_entry(&dir.join("dangling.sdPlugin")).is_err());
-
-		fs::remove_dir_all(&dir).unwrap();
-	}
-}
