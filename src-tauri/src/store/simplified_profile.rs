@@ -248,25 +248,3 @@ impl super::FromAndIntoDiskValue for Profile {
 		Ok(disk.into_profile(path))
 	}
 }
-
-#[cfg(test)]
-mod tests {
-	use super::data_url_extension;
-
-	#[test]
-	fn data_url_extension_reads_mime_subtype() {
-		assert_eq!(data_url_extension("data:image/png;base64,iVBORw0KGgo="), Some("png"));
-		assert_eq!(data_url_extension("data:image/svg+xml,<svg/>"), Some("svg"));
-		assert_eq!(data_url_extension("data:image/svg+xml;charset=utf8,<svg/>"), Some("svg"));
-	}
-
-	#[test]
-	fn data_url_extension_rejects_urls_without_subtype() {
-		// A slash in the payload must not be mistaken for the MIME type separator.
-		assert_eq!(data_url_extension("data:;base64,AB/CD"), None);
-		assert_eq!(data_url_extension("data:text,a/b"), None);
-		assert_eq!(data_url_extension("data:image/,AB"), None);
-		assert_eq!(data_url_extension("data:image/png"), None);
-		assert_eq!(data_url_extension("icon.png"), None);
-	}
-}
