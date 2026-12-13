@@ -78,8 +78,10 @@ pub fn convert_icon(path: String) -> String {
 		path + ".svg"
 	} else if Path::new(&(path.clone() + "@2x.png")).exists() {
 		path + "@2x.png"
-	} else {
+	} else if Path::new(&(path.clone() + ".png")).exists() {
 		path + ".png"
+	} else {
+		path
 	}
 }
 
