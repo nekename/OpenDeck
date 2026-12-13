@@ -171,6 +171,7 @@ export async function renderImage(
 		const margin = 0.1;
 		if (newContext) {
 			newContext.drawImage(canvas, canvas.width * margin, canvas.height * margin, canvas.width * (1 - margin * 2), canvas.height * (1 - margin * 2));
+			context.resetTransform(); // rotate canvas back to original rotation
 			context.clearRect(0, 0, canvas.width, canvas.height);
 			context.drawImage(smallCanvas, 0, 0);
 		}
