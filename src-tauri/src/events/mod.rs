@@ -23,6 +23,14 @@ pub async fn registered_plugins() -> Vec<String> {
 	PLUGIN_SOCKETS.lock().await.keys().map(|x| x.to_owned()).collect()
 }
 
+/// Forget a plugin's WebSocket once its process has been stopped, so that events sent before its replacement
+/// registers are queued for the new process instead of being written to the closed connection.
+pub async fn forget_plugin_socket(uuid: &str) {
+	if let Some(sender) = PLUGIN_SOCKETS.lock().await.remove(uuid) {
+		let _ = sender.send(Message::Close(None));
+	}
+}
+
 /// Spawn a task that writes messages to a WebSocket in order.
 /// Senders never wait on the socket, so a plugin that stops reading cannot block events to other plugins.
 fn spawn_writer(mut sink: SplitSink<WebSocketStream<TcpStream>, Message>) -> UnboundedSender<Message> {
@@ -56,12 +64,16 @@ pub async fn register_plugin(event: RegisterEvent, stream: WebSocketStream<TcpSt
 						let _ = sender.send(message);
 					}
 				}
-				sockets.insert(uuid.clone(), sender);
+				sockets.insert(uuid.clone(), sender.clone());
 			}
 			tokio::spawn(async move {
 				let uuid = uuid;
 				write.for_each(|event| inbound::process_incoming_message(event, &uuid, false)).await;
-				PLUGIN_SOCKETS.lock().await.remove(&uuid);
+				// Only forget this connection's own socket: a restarted plugin may have registered a new one already.
+				let mut sockets = PLUGIN_SOCKETS.lock().await;
+				if sockets.get(&uuid).is_some_and(|socket| socket.same_channel(&sender)) {
+					sockets.remove(&uuid);
+				}
 			});
 		}
 		RegisterEvent::RegisterPropertyInspector { uuid } => {
