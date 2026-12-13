@@ -42,11 +42,18 @@
 			value = id;
 			return;
 		}
-		const seq = ++switchSeq;
 		await invoke("set_selected_profile", { device: device.id, id });
+		await refreshProfile(id);
+	}
+
+	// Syncs the UI with a profile that is already selected in the backend.
+	export async function refreshProfile(id: string) {
+		if (!device || !id) return;
+		const seq = ++switchSeq;
 		const selected: Profile = await invoke("get_selected_profile", { device: device.id });
 		if (seq != switchSeq) return;
 		profile = selected;
+		value = oldValue = id;
 
 		let folder = id.includes("/") ? id.split("/")[0] : "";
 		if (folders[folder]) {
