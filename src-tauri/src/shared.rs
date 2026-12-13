@@ -67,7 +67,7 @@ pub fn is_flatpak() -> bool {
 /// Restart the application.
 pub fn restart(app: &tauri::AppHandle) -> ! {
 	#[cfg(windows)]
-	futures::executor::block_on(crate::plugins::deactivate_plugins());
+	futures::executor::block_on(tokio::task::unconstrained(crate::plugins::deactivate_plugins()));
 
 	app.restart()
 }
