@@ -1,5 +1,6 @@
 {
 	"action_list.hint": "Use arrow keys to navigate between actions within a category.",
+	"action_list.resize": "Resize action list panel",
 	"action_list.search_placeholder": "Search actions",
 	"device_selector.choose_device": "Choose a device...",
 	"device_selector.device": "Device",
@@ -111,6 +112,7 @@
 	"profile_manager.select_application.placeholder": "Select application...",
 	"profile_manager.select_profile": "Select profile",
 	"profile_manager.select_profile.placeholder": "Select profile...",
+	"property_inspector.resize": "Resize property inspector panel",
 	"property_inspector.title": "Property inspector",
 	"settings.autolaunch": "Start at login:",
 	"settings.autolaunch.tooltip.1": "If this option is enabled, {{PRODUCT_NAME}} will automatically start at login.",
