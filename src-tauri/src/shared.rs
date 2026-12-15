@@ -67,7 +67,7 @@ pub fn is_flatpak() -> bool {
 /// Restart the application.
 pub fn restart(app: &tauri::AppHandle) -> ! {
 	#[cfg(windows)]
-	futures::executor::block_on(crate::plugins::deactivate_plugins());
+	futures::executor::block_on(tokio::task::unconstrained(crate::plugins::deactivate_plugins()));
 
 	app.restart()
 }
@@ -78,8 +78,10 @@ pub fn convert_icon(path: String) -> String {
 		path + ".svg"
 	} else if Path::new(&(path.clone() + "@2x.png")).exists() {
 		path + "@2x.png"
-	} else {
+	} else if Path::new(&(path.clone() + ".png")).exists() {
 		path + ".png"
+	} else {
+		path
 	}
 }
 

@@ -9,7 +9,6 @@ pub mod settings;
 pub mod states;
 pub mod will_appear;
 
-use futures::SinkExt;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -56,10 +55,10 @@ impl GenericInstancePayload {
 
 async fn send_to_plugin(plugin: &str, data: &impl Serialize) -> Result<(), anyhow::Error> {
 	let message = tokio_tungstenite::tungstenite::Message::Text(serde_json::to_string(data)?.into());
-	let mut sockets = super::PLUGIN_SOCKETS.lock().await;
+	let sockets = super::PLUGIN_SOCKETS.lock().await;
 
-	if let Some(socket) = sockets.get_mut(plugin) {
-		socket.send(message).await?;
+	if let Some(socket) = sockets.get(plugin) {
+		socket.send(message)?;
 	} else {
 		let mut queues = super::PLUGIN_QUEUES.write().await;
 		if queues.contains_key(plugin) {
@@ -75,13 +74,8 @@ async fn send_to_plugin(plugin: &str, data: &impl Serialize) -> Result<(), anyho
 async fn send_to_all_plugins(data: &impl Serialize) -> Result<(), anyhow::Error> {
 	let mut entries = tokio::fs::read_dir(crate::shared::config_dir().join("plugins")).await?;
 	while let Ok(Some(entry)) = entries.next_entry().await {
-		let path = match entry.metadata().await?.is_symlink() {
-			true => tokio::fs::read_link(entry.path()).await?,
-			false => entry.path(),
-		};
-		let metadata = tokio::fs::metadata(&path).await?;
-		if metadata.is_dir() {
-			let _ = send_to_plugin(entry.file_name().to_str().unwrap(), data).await;
+		if let (Ok(Some(_)), Some(uuid)) = (crate::plugins::resolve_plugin_entry(&entry.path()), entry.file_name().to_str()) {
+			let _ = send_to_plugin(uuid, data).await;
 		}
 	}
 	Ok(())
@@ -90,10 +84,10 @@ async fn send_to_all_plugins(data: &impl Serialize) -> Result<(), anyhow::Error>
 #[allow(clippy::map_entry)]
 async fn send_to_property_inspector(context: &crate::shared::ActionContext, data: &impl Serialize) -> Result<(), anyhow::Error> {
 	let message = tokio_tungstenite::tungstenite::Message::Text(serde_json::to_string(data)?.into());
-	let mut sockets = super::PROPERTY_INSPECTOR_SOCKETS.lock().await;
+	let sockets = super::PROPERTY_INSPECTOR_SOCKETS.lock().await;
 
-	if let Some(socket) = sockets.get_mut(&context.to_string()) {
-		socket.send(message).await?;
+	if let Some(socket) = sockets.get(&context.to_string()) {
+		socket.send(message)?;
 	} else {
 		let mut queues = super::PROPERTY_INSPECTOR_QUEUES.write().await;
 		if queues.contains_key(&context.to_string()) {

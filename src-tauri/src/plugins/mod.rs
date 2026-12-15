@@ -322,7 +322,11 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::PermissionsExt;
-			fs::set_permissions(path.join(&code_path), fs::Permissions::from_mode(0o755))?;
+			let executable_path = path.join(&code_path);
+			let permissions = fs::metadata(&executable_path)?.permissions();
+			if permissions.mode() & 0o111 == 0 {
+				fs::set_permissions(executable_path, fs::Permissions::from_mode(0o755))?;
+			}
 		}
 
 		spawner_tx
@@ -384,6 +388,7 @@ pub async fn deactivate_plugin(app: &AppHandle, uuid: &str) -> Result<(), anyhow
 				child.wait()?;
 			}
 		}
+		crate::events::forget_plugin_socket(uuid).await;
 		Ok(())
 	} else {
 		Err(anyhow!("instance of plugin {} not found", uuid))
@@ -401,6 +406,17 @@ pub async fn deactivate_plugins() {
 	for uuid in uuids {
 		let _ = deactivate_plugin(app, &uuid).await;
 	}
+}
+
+/// Resolve an entry of the plugins directory to the plugin folder it refers to, following a symlink relative to the plugins directory.
+/// Returns `Ok(None)` if the entry is not a directory, and an error if it or its symlink target cannot be read.
+pub fn resolve_plugin_entry(entry: &path::Path) -> std::io::Result<Option<path::PathBuf>> {
+	let path = if fs::symlink_metadata(entry)?.is_symlink() {
+		entry.parent().unwrap_or_else(|| path::Path::new(".")).join(fs::read_link(entry)?)
+	} else {
+		entry.to_owned()
+	};
+	Ok(fs::metadata(&path)?.is_dir().then_some(path))
 }
 
 /// Initialise plugins from the plugins directory.
@@ -442,14 +458,6 @@ pub fn initialise_plugins() {
 		}
 	}
 
-	let entries = match fs::read_dir(&plugin_dir) {
-		Ok(p) => p,
-		Err(error) => {
-			error!("Failed to read plugins directory at {}: {}", plugin_dir.display(), error);
-			panic!()
-		}
-	};
-
 	let (tx, rx) = mpsc::channel::<SpawnRequest>();
 	APP_HANDLE.get().unwrap().manage(tx.clone());
 
@@ -476,24 +484,24 @@ pub fn initialise_plugins() {
 	});
 
 	// Iterate through all directory entries in the plugins folder and initialise them as plugins if appropriate
-	for entry in entries {
-		if let Ok(entry) = entry {
-			let path = match entry.metadata().unwrap().is_symlink() {
-				true => entry.path().parent().unwrap_or_else(|| path::Path::new(".")).join(fs::read_link(entry.path()).unwrap()),
-				false => entry.path(),
-			};
-			let metadata = fs::metadata(&path).unwrap();
-			if metadata.is_dir() {
-				let spawner_tx = tx.clone();
-				tokio::spawn(async move {
-					if let Err(error) = initialise_plugin(path.clone(), spawner_tx).await {
-						warn!("Failed to initialise plugin at {}: {:#}", path.display(), error);
+	match fs::read_dir(&plugin_dir) {
+		Ok(entries) => {
+			for entry in entries {
+				match entry.map(|entry| resolve_plugin_entry(&entry.path())) {
+					Ok(Ok(Some(path))) => {
+						let spawner_tx = tx.clone();
+						tokio::spawn(async move {
+							if let Err(error) = initialise_plugin(path.clone(), spawner_tx).await {
+								warn!("Failed to initialise plugin at {}: {:#}", path.display(), error);
+							}
+						});
 					}
-				});
+					Ok(Ok(None)) => {}
+					Ok(Err(error)) | Err(error) => warn!("Failed to read entry of plugins directory: {}", error),
+				}
 			}
-		} else if let Err(error) = entry {
-			warn!("Failed to read entry of plugins directory: {}", error)
 		}
+		Err(error) => error!("Failed to read plugins directory at {}: {}", plugin_dir.display(), error),
 	}
 
 	// On macOS, hidden WKWebView windows suspend JavaScript after ~7s.
@@ -533,24 +541,34 @@ async fn init_websocket_server() {
 	}
 
 	while let Ok((stream, _)) = listener.accept().await {
-		accept_connection(stream).await;
+		tokio::spawn(accept_connection(stream));
 	}
 }
 
 /// Handle incoming data from a WebSocket connection.
 async fn accept_connection(stream: TcpStream) {
-	let mut socket = match tokio_tungstenite::accept_async(stream).await {
-		Ok(socket) => socket,
-		Err(error) => {
+	// Give up on clients that connect but never finish the handshake or never send a first message.
+	const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+	let mut socket = match tokio::time::timeout(TIMEOUT, tokio_tungstenite::accept_async(stream)).await {
+		Ok(Ok(socket)) => socket,
+		Ok(Err(error)) => {
 			warn!("Failed to complete WebSocket handshake: {}", error);
+			return;
+		}
+		Err(_) => {
+			warn!("Timed out waiting for WebSocket handshake");
 			return;
 		}
 	};
 
-	let Ok(register_event) = socket.next().await.unwrap() else {
+	let Ok(Some(Ok(register_event))) = tokio::time::timeout(TIMEOUT, socket.next()).await else {
 		return;
 	};
-	match serde_json::from_str(&register_event.clone().into_text().unwrap()) {
+	let Ok(text) = register_event.clone().into_text() else {
+		return;
+	};
+	match serde_json::from_str(&text) {
 		Ok(event) => crate::events::register_plugin(event, socket).await,
 		Err(_) => {
 			let _ = crate::events::inbound::process_incoming_message(Ok(register_event), "", false).await;
