@@ -414,7 +414,7 @@
 					});
 				}}
 				actionLabel={$t("plugin_details.install")}
-				secondaryAction={() => window.open("https://tacto.live")}
+				secondaryAction={() => window.open("https://tacto.live/?utm_source=opendeck&utm_medium=app&utm_campaign=opendeck&utm_content=plugin_manager")}
 				secondaryActionLabel={$t("plugin_manager.visit_website")}
 			>
 				<svelte:fragment slot="secondary">
