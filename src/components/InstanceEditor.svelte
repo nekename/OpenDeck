@@ -2,7 +2,7 @@
 	import type { ActionInstance } from "$lib/ActionInstance";
 
 	import { t } from "$lib/i18n";
-	import { renderImage, resizeImage } from "$lib/rendererHelper";
+	import { canvasToDataURL, renderImage, resizeImage } from "$lib/rendererHelper";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onMount } from "svelte";
@@ -176,7 +176,7 @@
 						if (!context) return;
 						context.fillStyle = solidColourInput.value;
 						context.fillRect(0, 0, canvas.width, canvas.height);
-						instance.states[state].image_override = canvas.toDataURL("image/png");
+						instance.states[state].image_override = canvasToDataURL(canvas, "image/png");
 					}}
 				/>
 			</button>
