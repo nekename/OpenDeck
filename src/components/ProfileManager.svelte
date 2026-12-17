@@ -15,6 +15,7 @@
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
 	import { message } from "@tauri-apps/plugin-dialog";
+	import { onDestroy } from "svelte";
 
 	let folders: { [name: string]: string[] } = {};
 	let value: string;
@@ -166,6 +167,8 @@
 		applicationProfiles = await invoke("get_application_profiles");
 	})();
 	listen("applications", ({ payload }: { payload: string[] }) => (applications = payload));
+	$: invoke("set_application_manager_open", { open: showApplicationManager });
+	onDestroy(() => invoke("set_application_manager_open", { open: false }));
 	let applicationsAddAppName: string = "opendeck_select_application";
 	let applicationsAddProfile: string = "opendeck_select_profile";
 	$: {

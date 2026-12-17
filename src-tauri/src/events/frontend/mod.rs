@@ -101,6 +101,11 @@ pub async fn get_applications() -> Vec<String> {
 }
 
 #[command]
+pub fn set_application_manager_open(open: bool) {
+	crate::application_watcher::APPLICATION_MANAGER_OPEN.store(open, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[command]
 pub async fn get_application_profiles() -> crate::application_watcher::ApplicationProfiles {
 	crate::application_watcher::APPLICATION_PROFILES.read().await.value.clone()
 }

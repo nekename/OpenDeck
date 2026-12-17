@@ -2,6 +2,7 @@ use crate::store::{NotProfile, Store};
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use active_win_pos_rs::get_active_window;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
@@ -12,6 +13,7 @@ pub type ApplicationProfiles = HashMap<String, HashMap<String, String>>;
 impl NotProfile for ApplicationProfiles {}
 
 pub static APPLICATIONS: RwLock<Vec<String>> = RwLock::const_new(Vec::new());
+pub static APPLICATION_MANAGER_OPEN: AtomicBool = AtomicBool::new(false);
 pub static APPLICATION_PROFILES: LazyLock<RwLock<Store<ApplicationProfiles>>> = LazyLock::new(|| RwLock::new(Store::new("applications", &crate::shared::config_dir(), HashMap::new()).unwrap()));
 
 pub static APPLICATION_PROCESSES: LazyLock<RwLock<HashMap<String, Vec<u32>>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
@@ -28,39 +30,42 @@ pub fn init_application_watcher() {
 		let mut previous = String::new();
 		let app_handle = crate::APP_HANDLE.get().unwrap();
 		loop {
-			let app_name = if let Ok(Ok(win)) = tokio::task::spawn_blocking(get_active_window).await {
-				let mut applications = APPLICATIONS.write().await;
-				if !applications.contains(&win.app_name) && !win.app_name.to_lowercase().starts_with(&crate::shared::PRODUCT_NAME.to_lowercase()) && !win.app_name.trim().is_empty() {
-					applications.push(win.app_name.clone());
-					let _ = app_handle.get_webview_window("main").unwrap().emit("applications", applications.clone());
-				}
-				win.app_name
-			} else {
-				String::new()
-			};
-
-			if app_name != previous {
-				let application_profiles = &APPLICATION_PROFILES.read().await.value;
-				let application = application_profiles.get(&app_name);
-				let default = application_profiles.get("opendeck_default");
-				// Collect the IDs first so no DashMap guard is held across the await below.
-				let devices = crate::shared::DEVICES.iter().map(|value| value.key().clone()).collect::<Vec<_>>();
-				for device in &devices {
-					let Some(profile) = application.and_then(|d| d.get(device)).or(default.and_then(|d| d.get(device))) else {
-						continue;
-					};
-					if crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(device).ok().as_ref() == Some(profile) {
-						continue;
+			// The application manager needs the list of applications in order to create the first mapping.
+			if APPLICATION_MANAGER_OPEN.load(Ordering::Relaxed) || !APPLICATION_PROFILES.read().await.value.is_empty() {
+				let app_name = if let Ok(Ok(win)) = tokio::task::spawn_blocking(get_active_window).await {
+					let mut applications = APPLICATIONS.write().await;
+					if !applications.contains(&win.app_name) && !win.app_name.to_lowercase().starts_with(&crate::shared::PRODUCT_NAME.to_lowercase()) && !win.app_name.trim().is_empty() {
+						applications.push(win.app_name.clone());
+						let _ = app_handle.get_webview_window("main").unwrap().emit("applications", applications.clone());
 					}
-					let _ = app_handle.get_webview_window("main").unwrap().emit(
-						"switch_profile",
-						SwitchProfileEvent {
-							device: device.clone(),
-							profile: profile.clone(),
-						},
-					);
+					win.app_name
+				} else {
+					String::new()
+				};
+
+				if app_name != previous {
+					let application_profiles = &APPLICATION_PROFILES.read().await.value;
+					let application = application_profiles.get(&app_name);
+					let default = application_profiles.get("opendeck_default");
+					// Collect the IDs first so no DashMap guard is held across the await below.
+					let devices = crate::shared::DEVICES.iter().map(|value| value.key().clone()).collect::<Vec<_>>();
+					for device in &devices {
+						let Some(profile) = application.and_then(|d| d.get(device)).or(default.and_then(|d| d.get(device))) else {
+							continue;
+						};
+						if crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(device).ok().as_ref() == Some(profile) {
+							continue;
+						}
+						let _ = app_handle.get_webview_window("main").unwrap().emit(
+							"switch_profile",
+							SwitchProfileEvent {
+								device: device.clone(),
+								profile: profile.clone(),
+							},
+						);
+					}
+					previous = app_name;
 				}
-				previous = app_name;
 			}
 
 			tokio::time::sleep(std::time::Duration::from_millis(1000)).await;

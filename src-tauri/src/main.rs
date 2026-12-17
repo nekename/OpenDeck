@@ -79,6 +79,7 @@ async fn main() {
 			frontend::get_categories,
 			frontend::get_localisations,
 			frontend::get_applications,
+			frontend::set_application_manager_open,
 			frontend::get_application_profiles,
 			frontend::set_application_profiles,
 			frontend::get_fonts,
