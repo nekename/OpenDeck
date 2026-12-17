@@ -1,6 +1,7 @@
 <script lang="ts">
-	import type { DeviceInfo } from "$lib/DeviceInfo";
+	import type { DeviceDescriptor } from "$lib/DeviceInfo";
 	import type { Profile } from "$lib/Profile";
+	import { getDeviceCanvasSize } from "$lib/deviceLayout";
 
 	import { t } from "$lib/i18n";
 	import { profileManager } from "$lib/singletons";
@@ -9,27 +10,33 @@
 	import { listen } from "@tauri-apps/api/event";
 	import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 
-	export let devices: { [id: string]: DeviceInfo } = {};
+	export let devices: { [id: string]: DeviceDescriptor } = {};
 	export let value: string;
 	export let selectedProfiles: { [id: string]: Profile } = {};
 
-	let registered: string[] = [];
+	let registered: Record<string, string> = {};
 	$: {
 		if (!value || !devices[value]) value = Object.keys(devices).sort()[0];
 		for (const [id, device] of Object.entries(devices)) {
-			if (!registered.includes(id)) {
+			const slotSignature = `${device.rows}:${device.columns}:${device.encoders}:${device.touchpoints}:${device.infobars}`;
+			if (!(id in registered)) {
 				(async () => {
 					let profile: Profile = await invoke("get_selected_profile", { device: device.id });
 					selectedProfiles[id] = profile;
 					await invoke("set_selected_profile", { device: id, id: profile.id });
 				})();
-				registered.push(id);
+				registered[id] = slotSignature;
+			} else if (registered[id] != slotSignature) {
+				(async () => {
+					selectedProfiles[id] = await invoke("get_selected_profile", { device: device.id });
+				})();
+				registered[id] = slotSignature;
 			}
 		}
 	}
 
 	export function reloadProfiles() {
-		registered = [];
+		registered = {};
 	}
 
 	listen("switch_profile", async ({ payload }: { payload: { device: string; profile: string } }) => {
@@ -42,11 +49,11 @@
 	});
 
 	let gotEvent = false;
-	listen("devices", ({ payload }: { payload: { [id: string]: DeviceInfo } }) => {
+	listen("devices", ({ payload }: { payload: { [id: string]: DeviceDescriptor } }) => {
 		gotEvent = true;
 		devices = payload;
 	}).then(async () => {
-		const current: { [id: string]: DeviceInfo } = await invoke("get_devices");
+		const current: { [id: string]: DeviceDescriptor } = await invoke("get_devices");
 		if (!gotEvent) devices = current;
 	});
 
@@ -56,10 +63,9 @@
 
 	$: {
 		if (devices[value]) {
-			const effectiveCols = Math.min(Math.max(devices[value].columns, devices[value].encoders, devices[value].touchpoints), 8);
-			const effectiveRows = Math.min(devices[value].rows + Math.min(devices[value].encoders, 1) + Math.min(devices[value].touchpoints, 1), 4);
-			const idealWidth = effectiveCols * 132 + 416;
-			const idealHeight = effectiveRows * 132 + 384 + (buildInfo?.split("</summary>")[0]?.includes("darwin") ? 28 : 0);
+			const canvas = getDeviceCanvasSize(devices[value]);
+			const idealWidth = Math.min(canvas.width, 8 * 132) + 416;
+			const idealHeight = Math.min(canvas.height, 4 * 132) + 384 + (buildInfo?.split("</summary>")[0]?.includes("darwin") ? 28 : 0);
 			(async () => {
 				const width = Math.min(idealWidth, screen.availWidth);
 				const height = Math.min(idealHeight, screen.availHeight);

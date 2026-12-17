@@ -27,6 +27,17 @@ struct GenericInstancePayload {
 	isInMultiAction: bool,
 }
 
+fn coordinates_for_position(position: u8, columns: u8) -> Coordinates {
+	if columns == 0 {
+		Coordinates { row: 0, column: position }
+	} else {
+		Coordinates {
+			row: position / columns,
+			column: position % columns,
+		}
+	}
+}
+
 impl GenericInstancePayload {
 	fn new(instance: &crate::shared::ActionInstance) -> Self {
 		let coordinates = match &instance.context.controller[..] {
@@ -35,11 +46,8 @@ impl GenericInstancePayload {
 				column: instance.context.position,
 			},
 			_ => {
-				let columns = crate::shared::DEVICES.get(&instance.context.device).unwrap().columns;
-				Coordinates {
-					row: instance.context.position / columns,
-					column: instance.context.position % columns,
-				}
+				let columns = crate::shared::DEVICES.get(&instance.context.device).map(|d| d.columns).unwrap_or(0);
+				coordinates_for_position(instance.context.position, columns)
 			}
 		};
 
@@ -98,4 +106,20 @@ async fn send_to_property_inspector(context: &crate::shared::ActionContext, data
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn coordinates_handle_zero_columns_without_panicking() {
+		let zero_col = coordinates_for_position(3, 0);
+		assert_eq!(zero_col.row, 0);
+		assert_eq!(zero_col.column, 3);
+
+		let grid = coordinates_for_position(7, 5);
+		assert_eq!(grid.row, 1);
+		assert_eq!(grid.column, 2);
+	}
 }
