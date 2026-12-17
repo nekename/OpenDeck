@@ -92,6 +92,90 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>)
 	Ok(())
 }
 
+/// Images converted ahead of time to the native format of a slot on a directly supported device,
+/// so that they can be written repeatedly without being re-encoded.
+pub enum PreparedImages {
+	Key(Vec<Vec<u8>>),
+	Infobar(Vec<Vec<u8>>),
+	/// The slot cannot show an animation, e.g. a touchpoint, which only displays a single colour.
+	Unanimated,
+}
+
+/// Convert images for a slot to the device's native format, or return `None` if the slot is not on a directly supported device
+/// or cannot be prepared ahead of time.
+pub async fn prepare_images(context: &crate::shared::Context, images: &[String]) -> Option<Result<PreparedImages, anyhow::Error>> {
+	let kind = ELGATO_DEVICES.read().await.get(&context.device)?.kind();
+	if !kind.is_visual() {
+		return None;
+	}
+
+	let lcd_format = kind.lcd_image_format();
+	let target = match context.controller.as_str() {
+		"Keypad" if context.position < kind.key_count() => "Keypad",
+		"Keypad" => return Some(Ok(PreparedImages::Unanimated)),
+		"Infobar" if lcd_format.is_some() => "Infobar",
+		_ => return None,
+	};
+
+	let images = images.to_vec();
+	let prepared = tokio::task::spawn_blocking(move || {
+		let converted = images
+			.iter()
+			.map(|image| -> Result<Vec<u8>, anyhow::Error> {
+				let data = image.split_once(',').ok_or_else(|| anyhow::anyhow!("Invalid data URL"))?.1;
+				let image = image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(data)?)?;
+				match (target, lcd_format) {
+					("Infobar", Some(format)) => Ok(convert_image_with_format_async(format, image.resize_exact(248, 58, image::imageops::FilterType::Lanczos3))?),
+					_ => Ok(elgato_streamdeck::images::convert_image(kind, image)?),
+				}
+			})
+			.collect::<Result<Vec<_>, anyhow::Error>>()?;
+		Ok(if target == "Infobar" {
+			PreparedImages::Infobar(converted)
+		} else {
+			PreparedImages::Key(converted)
+		})
+	})
+	.await;
+	Some(prepared.map_err(anyhow::Error::from).and_then(|prepared| prepared))
+}
+
+/// Write an image already in the device's native format to a key, returning `false` if the device is not connected.
+pub async fn write_key_image(id: &str, position: u8, data: &[u8]) -> Result<bool, anyhow::Error> {
+	let devices = ELGATO_DEVICES.read().await;
+	let Some(device) = devices.get(id) else { return Ok(false) };
+	device.write_image(position, data).await?;
+	device.flush().await?;
+	Ok(true)
+}
+
+/// Write an image already in the device's native format to the infobar, returning `false` if the device is not connected.
+pub async fn write_infobar_image(id: &str, data: &[u8]) -> Result<bool, anyhow::Error> {
+	let devices = ELGATO_DEVICES.read().await;
+	let Some(device) = devices.get(id) else { return Ok(false) };
+	device.write_lcd_fill(data).await?;
+	device.flush().await?;
+	Ok(true)
+}
+
+/// Write a rendered encoder image to its segment of the touch strip, returning `false` if the device is not connected.
+pub async fn write_encoder_image(id: &str, position: u8, image: image::DynamicImage) -> Result<bool, anyhow::Error> {
+	let devices = ELGATO_DEVICES.read().await;
+	let Some(device) = devices.get(id) else { return Ok(false) };
+	let Some(format) = device.kind().lcd_image_format() else {
+		return Err(anyhow::anyhow!("Failed to get LCD image format"));
+	};
+	let image = match format.rotation {
+		ImageRotation::Rot0 => image,
+		ImageRotation::Rot90 => image.rotate90(),
+		ImageRotation::Rot180 => image.rotate180(),
+		ImageRotation::Rot270 => image.rotate270(),
+	};
+	device.write_lcd(position as u16 * 200, 0, &ImageRect::from_image_async(image)?).await?;
+	device.flush().await?;
+	Ok(true)
+}
+
 /// Clear all touchpoint LEDs on a device by setting them to black.
 async fn clear_all_touchpoints(device: &AsyncStreamDeck) {
 	for i in 0..device.kind().touchpoint_count() {

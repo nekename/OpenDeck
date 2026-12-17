@@ -9,6 +9,7 @@ use image::{DynamicImage, Rgba, RgbaImage};
 use log::{trace, warn};
 use serde_json::{Map, Value};
 use streamdeck_strip_render::layout::{LayoutItem, PixmapSource};
+use streamdeck_strip_render::strip_renderer::StripRenderer;
 
 pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: &[u8]) -> Result<DynamicImage, anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
@@ -49,9 +50,57 @@ pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: 
 }
 
 fn get_encoder_image(encoder: &mut Encoder, instance: &ActionInstance) -> Result<DynamicImage, anyhow::Error> {
-	let Some(ref mut renderer) = encoder.layout_parsed else {
+	let Some(renderer) = prepare_encoder_renderer(encoder, instance)? else {
 		// Something's gone horribly wrong here; we should have a layout. Render a blank image.
 		return Ok(DynamicImage::new_rgb8(200, 100));
+	};
+	Ok(DynamicImage::ImageRgba8(renderer.get_image()))
+}
+
+/// A copy of an encoder's renderer with the current state of its instance applied, so that its icon can be animated
+/// without holding the profile locks, along with the image source currently shown as its icon.
+pub struct EncoderSnapshot {
+	pub renderer: StripRenderer,
+	pub icon_source: String,
+}
+
+/// Take a snapshot of the renderer for an encoder slot, or `None` if the slot has no encoder layout or its icon is not animated.
+pub async fn snapshot_encoder_renderer(context: &crate::shared::Context) -> Result<Option<EncoderSnapshot>, anyhow::Error> {
+	let mut locks = acquire_locks_mut().await;
+	let Some(instance) = get_slot_mut(context, &mut locks).await? else { return Ok(None) };
+	let Some(mut encoder) = instance.action.encoder.take() else { return Ok(None) };
+
+	let result = prepare_encoder_renderer(&mut encoder, instance).map(|renderer| {
+		renderer.and_then(|renderer| {
+			let state = &instance.states[instance.current_state as usize];
+			let icon_source = match &state.image_override {
+				Some(image_override) => Some(image_override.clone()),
+				// The state image is only shown if the plugin has not set a different icon through feedback.
+				None => match renderer.layout().item("icon") {
+					Some(LayoutItem::Pixmap(icon)) => match &icon.value {
+						// Paths to files in the plugin's folder are canonicalised when they are given to the layout.
+						PixmapSource::File(path) if path == state.image.trim() || Path::new(state.image.trim()).canonicalize().is_ok_and(|image| image == Path::new(path)) => Some(state.image.clone()),
+						PixmapSource::Bytes(_) if state.image.trim().starts_with("data:") => Some(state.image.clone()),
+						_ => None,
+					},
+					_ => None,
+				},
+			};
+			// Only copy the renderer if the icon may be animated, since this happens whenever the encoder is redrawn.
+			icon_source.filter(|source| crate::events::frontend::images::may_be_gif(source)).map(|icon_source| EncoderSnapshot {
+				renderer: renderer.clone(),
+				icon_source,
+			})
+		})
+	});
+	instance.action.encoder = Some(encoder);
+	result
+}
+
+/// Apply the current state of an instance to its encoder's renderer.
+fn prepare_encoder_renderer<'a>(encoder: &'a mut Encoder, instance: &ActionInstance) -> Result<Option<&'a mut StripRenderer>, anyhow::Error> {
+	let Some(ref mut renderer) = encoder.layout_parsed else {
+		return Ok(None);
 	};
 
 	let path = config_dir().join("plugins").join(&instance.action.plugin);
@@ -124,5 +173,5 @@ fn get_encoder_image(encoder: &mut Encoder, instance: &ActionInstance) -> Result
 	renderer.set_icon_override(override_icon);
 	renderer.set_title_override(override_title);
 	renderer.set_feedback(Value::Object(feedback))?;
-	Ok(DynamicImage::ImageRgba8(renderer.get_image()))
+	Ok(Some(renderer))
 }
