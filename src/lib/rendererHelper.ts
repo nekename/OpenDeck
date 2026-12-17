@@ -5,6 +5,114 @@ import { getWebserverUrl } from "./ports.ts";
 
 import { invoke } from "@tauri-apps/api/core";
 
+const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const PNG_CRC_TABLE = (() => {
+	const table = new Uint32Array(256);
+	for (let n = 0; n < 256; n++) {
+		let c = n;
+		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+		table[n] = c >>> 0;
+	}
+	return table;
+})();
+
+function pngCrc32(bytes: Uint8Array): number {
+	let crc = 0xffffffff;
+	for (let i = 0; i < bytes.length; i++) crc = PNG_CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+	return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+	const typeBytes = new TextEncoder().encode(type);
+	const chunk = new Uint8Array(12 + data.length);
+	const view = new DataView(chunk.buffer);
+	view.setUint32(0, data.length, false);
+	chunk.set(typeBytes, 4);
+	chunk.set(data, 8);
+	view.setUint32(8 + data.length, pngCrc32(chunk.subarray(4, 8 + data.length)), false);
+	return chunk;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+	const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+	let offset = 0;
+	for (const part of parts) {
+		out.set(part, offset);
+		offset += part.length;
+	}
+	return out;
+}
+
+/**
+ * Encode a canvas as a PNG data URL using only getImageData + JS zlib/PNG framing.
+ * On macOS 27, WKWebView can return "data:," from canvas.toDataURL() and null from
+ * canvas.toBlob() even though the canvas is visible and getImageData() works.
+ */
+function encodeCanvasPng(canvas: HTMLCanvasElement): string {
+	const context = canvas.getContext("2d");
+	const width = canvas.width;
+	const height = canvas.height;
+	if (!context || width <= 0 || height <= 0) return "data:,";
+
+	const rgba = context.getImageData(0, 0, width, height).data;
+	const rowLength = 1 + width * 4;
+	const raw = new Uint8Array(rowLength * height);
+	for (let y = 0; y < height; y++) {
+		raw[y * rowLength] = 0;
+		raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), y * rowLength + 1);
+	}
+
+	// zlib stream with stored (uncompressed) deflate blocks.
+	const parts: Uint8Array[] = [new Uint8Array([0x78, 0x01])];
+	for (let offset = 0; offset < raw.length; offset += 65535) {
+		const length = Math.min(65535, raw.length - offset);
+		const block = new Uint8Array(5 + length);
+		block[0] = offset + length >= raw.length ? 1 : 0;
+		block[1] = length & 0xff;
+		block[2] = (length >>> 8) & 0xff;
+		block[3] = ~length & 0xff;
+		block[4] = (~length >>> 8) & 0xff;
+		block.set(raw.subarray(offset, offset + length), 5);
+		parts.push(block);
+	}
+	let adlerA = 1;
+	let adlerB = 0;
+	for (let i = 0; i < raw.length; i++) {
+		adlerA = (adlerA + raw[i]) % 65521;
+		adlerB = (adlerB + adlerA) % 65521;
+	}
+	parts.push(new Uint8Array([(adlerB >>> 8) & 0xff, adlerB & 0xff, (adlerA >>> 8) & 0xff, adlerA & 0xff]));
+
+	const ihdr = new Uint8Array(13);
+	const ihdrView = new DataView(ihdr.buffer);
+	ihdrView.setUint32(0, width, false);
+	ihdrView.setUint32(4, height, false);
+	ihdr[8] = 8; // bit depth
+	ihdr[9] = 6; // colour type RGBA
+	ihdr[10] = 0;
+	ihdr[11] = 0;
+	ihdr[12] = 0;
+
+	const png = concatBytes([PNG_SIGNATURE, pngChunk("IHDR", ihdr), pngChunk("IDAT", concatBytes(parts)), pngChunk("IEND", new Uint8Array(0))]);
+	let binary = "";
+	for (let offset = 0; offset < png.length; offset += 0x8000) {
+		const slice = png.subarray(offset, Math.min(offset + 0x8000, png.length));
+		for (let i = 0; i < slice.length; i++) binary += String.fromCharCode(slice[i]);
+	}
+	return "data:image/png;base64," + btoa(binary);
+}
+
+export function canvasToDataURL(canvas: HTMLCanvasElement, type: string = "image/png"): string {
+	let result = "";
+	try {
+		result = canvas.toDataURL(type);
+	} catch {
+		/* fall through to the manual encoder */
+	}
+	if (!result || result === "data:,") result = encodeCanvasPng(canvas);
+	return result;
+}
+
 export function getImage(image: string | undefined, fallback: string | undefined): string {
 	if (!image) return fallback ? getImage(fallback, undefined) : "/alert.png";
 	if (image.startsWith("opendeck/")) return image.replace("opendeck", "");
@@ -179,7 +287,7 @@ export async function renderImage(
 
 	context.restore();
 
-	if (active && slotContext) setTimeout(async () => await invoke("update_image", { context: slotContext, image: canvas.toDataURL("image/jpeg") }), 10);
+	if (active && slotContext) setTimeout(async () => await invoke("update_image", { context: slotContext, image: canvasToDataURL(canvas, "image/jpeg") }), 10);
 }
 
 export async function resizeImage(source: string): Promise<string | undefined> {
@@ -212,5 +320,5 @@ export async function resizeImage(source: string): Promise<string | undefined> {
 	context.clearRect(0, 0, canvas.width, canvas.height);
 	context.drawImage(image, xOffset, yOffset, xScaled, yScaled);
 
-	return canvas.toDataURL();
+	return canvasToDataURL(canvas, "image/png");
 }
