@@ -77,12 +77,19 @@ export async function renderImage(
 		const image = document.createElement("img");
 		image.crossOrigin = "anonymous";
 		const imageSource = state.image_override ?? state.image;
-		image.src = processImage ? getImage(imageSource, fallback) : imageSource;
+		const src = processImage ? getImage(imageSource, fallback) : imageSource;
+		// WebKit caches every decoded data: URL image (an SVG keeps a whole document), so animated keys
+		// grow the webview by hundreds of MB. A blob URL can be released once the image is drawn.
+		image.src = src?.startsWith("data:") ? URL.createObjectURL(await (await fetch(src)).blob()) : src;
 		if (image.src == undefined) return;
-		await new Promise((resolve, reject) => {
-			image.onload = resolve;
-			image.onerror = reject;
-		});
+		try {
+			await new Promise((resolve, reject) => {
+				image.onload = resolve;
+				image.onerror = reject;
+			});
+		} finally {
+			if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
+		}
 
 		context.clearRect(0, 0, canvas.width, canvas.height);
 
