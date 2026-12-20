@@ -5,28 +5,113 @@ import { getWebserverUrl } from "./ports.ts";
 
 import { invoke } from "@tauri-apps/api/core";
 
+function decodePercentTolerant(input: string): string {
+	return input.replace(/(?:%[0-9A-Fa-f]{2})+/g, (seq) => {
+		try {
+			return decodeURIComponent(seq);
+		} catch {
+			return seq;
+		}
+	});
+}
+
+function ensureSvgXmlns(svg: string): string {
+	let i = 0;
+	while (i < svg.length) {
+		while (i < svg.length && /\s/.test(svg[i])) i++;
+		if (svg.startsWith("<!--", i)) {
+			const end = svg.indexOf("-->", i + 4);
+			if (end === -1) return svg;
+			i = end + 3;
+		} else if (svg.startsWith("<?", i)) {
+			const end = svg.indexOf("?>", i + 2);
+			if (end === -1) return svg;
+			i = end + 2;
+		} else if (svg.slice(i, i + 9).toLowerCase() === "<!doctype") {
+			const end = svg.indexOf(">", i + 9);
+			if (end === -1) return svg;
+			i = end + 1;
+		} else {
+			break;
+		}
+	}
+
+	if (svg.slice(i, i + 4).toLowerCase() !== "<svg") return svg;
+	const afterTag = i + 4;
+	if (afterTag >= svg.length || !/[\s>/]/.test(svg[afterTag])) return svg;
+
+	let quote: string | null = null;
+	let tagEnd = -1;
+	for (let j = afterTag; j < svg.length; j++) {
+		const ch = svg[j];
+		if (quote) {
+			if (ch === quote) quote = null;
+		} else if (ch === '"' || ch === "'") {
+			quote = ch;
+		} else if (ch === ">") {
+			tagEnd = j;
+			break;
+		}
+	}
+	if (tagEnd === -1) return svg;
+
+	const attrs = svg.slice(afterTag, tagEnd);
+	// Check for unquoted default xmlns attribute (allowing optional whitespace around '=')
+	let hasXmlns = false;
+	quote = null;
+	for (let k = 0; k < attrs.length; k++) {
+		const ch = attrs[k];
+		if (quote) {
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+			continue;
+		}
+		const atBoundary = k === 0 || /\s/.test(attrs[k - 1]);
+		if (atBoundary && attrs.slice(k, k + 5).toLowerCase() === "xmlns") {
+			let m = k + 5;
+			while (m < attrs.length && /\s/.test(attrs[m])) m++;
+			if (attrs[m] === "=") {
+				hasXmlns = true;
+				break;
+			}
+		}
+	}
+	if (hasXmlns) return svg;
+
+	return svg.slice(0, afterTag) + ' xmlns="http://www.w3.org/2000/svg"' + svg.slice(afterTag);
+}
+
 export function getImage(image: string | undefined, fallback: string | undefined): string {
 	if (!image) return fallback ? getImage(fallback, undefined) : "/alert.png";
 	if (image.startsWith("opendeck/")) return image.replace("opendeck", "");
-	if (!image.startsWith("data:")) return getWebserverUrl(image);
-	const svgxmlre = /^data:image\/svg\+xml(?!.*?;base64.*?)(?:;[\w=-]*)*,(.+)/;
-	const base64re = /^data:image\/(apng|avif|gif|jpeg|png|svg\+xml|webp|bmp|x-icon|tiff);base64,([A-Za-z0-9+/]+={0,2})?/;
-	if (svgxmlre.test(image)) {
-		let svg = (svgxmlre.exec(image) as RegExpExecArray)[1].replace(/\;$/, "");
-		try {
-			svg = decodeURIComponent(svg);
-		} finally {
-			if (/<svg(?![^>]*\bxmlns=)[\s>/]/i.test(svg)) {
-				svg = svg.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+	if (!/^data:/i.test(image)) return getWebserverUrl(image);
+
+	const commaIdx = image.indexOf(",");
+	if (commaIdx !== -1) {
+		const meta = image.slice(5, commaIdx);
+		const payload = image.slice(commaIdx + 1);
+		const tokens = meta.split(";").map((t) => t.trim().toLowerCase());
+		const mediaType = tokens[0] ?? "";
+		const isBase64 = tokens.slice(1).includes("base64");
+
+		if (mediaType === "image/svg+xml" && !isBase64) {
+			const svg = ensureSvgXmlns(decodePercentTolerant(payload.replace(/;$/, "")));
+			return "data:image/svg+xml," + encodeURIComponent(svg);
+		}
+		if (isBase64) {
+			const base64Mime = /^image\/(apng|avif|gif|jpeg|png|svg\+xml|webp|bmp|x-icon|tiff)$/i;
+			const base64Body = /^([A-Za-z0-9+/]+={0,2})?/;
+			if (base64Mime.test(mediaType)) {
+				const matched = base64Body.exec(payload)?.[0] ?? "";
+				if (!matched) return fallback ? getImage(fallback, undefined) : "/alert.png";
+				return `data:${mediaType};base64,${matched}`;
 			}
-			image = "data:image/svg+xml," + encodeURIComponent(svg);
 		}
 	}
-	if (base64re.test(image)) {
-		const exec = base64re.exec(image)!;
-		if (!exec[2]) return fallback ? getImage(fallback, undefined) : "/alert.png";
-		else image = exec[0];
-	}
+
 	return image;
 }
 
