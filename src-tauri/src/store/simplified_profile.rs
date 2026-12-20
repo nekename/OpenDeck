@@ -66,6 +66,45 @@ fn data_url_extension(url: &str) -> Option<&str> {
 	subtype.split([';', '+']).next().filter(|extension| !extension.is_empty())
 }
 
+/// Ensure standalone `<svg>` markup carries an `xmlns` attribute so browsers accept it in `<img>` elements.
+fn ensure_svg_xmlns(data: Vec<u8>) -> Vec<u8> {
+	let Ok(text) = std::str::from_utf8(&data) else {
+		return data;
+	};
+	let lower = text.to_ascii_lowercase();
+	let Some(start) = lower.find("<svg") else {
+		return data;
+	};
+	let after_tag = start + 4;
+	if !matches!(lower.as_bytes().get(after_tag), Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
+		return data;
+	}
+	let Some(tag_end_rel) = lower[after_tag..].find('>') else {
+		return data;
+	};
+	let tag = &lower[start..after_tag + tag_end_rel];
+	if tag.contains("xmlns=") {
+		return data;
+	}
+	let mut out = String::with_capacity(text.len() + 35);
+	out.push_str(&text[..after_tag]);
+	out.push_str(r#" xmlns="http://www.w3.org/2000/svg""#);
+	out.push_str(&text[after_tag..]);
+	out.into_bytes()
+}
+
+/// Decode a `data:` URL payload (base64 or percent-encoded) into raw file bytes.
+fn decode_data_url_payload(url: &str, extension: &str) -> Option<Vec<u8>> {
+	let (meta, payload) = url.split_once(',')?;
+	let data = if meta.ends_with(";base64") {
+		use base64::Engine;
+		base64::engine::general_purpose::STANDARD.decode(payload).ok()?
+	} else {
+		urlencoding::decode_binary(payload.as_bytes()).into_owned()
+	};
+	if extension.eq_ignore_ascii_case("svg") { Some(ensure_svg_xmlns(data)) } else { Some(data) }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct DiskActionInstance {
 	pub action: Action,
@@ -99,14 +138,8 @@ impl From<ActionInstance> for DiskActionInstance {
 			}
 
 			if let Some(extension) = data_url_extension(image) {
-				let data = if image.contains(";base64,") {
-					use base64::Engine;
-					let Ok(data) = base64::engine::general_purpose::STANDARD.decode(image.split_once(";base64,").unwrap().1) else {
-						return;
-					};
-					data
-				} else {
-					image.split_once(',').unwrap().1.as_bytes().to_vec()
+				let Some(data) = decode_data_url_payload(image, extension) else {
+					return;
 				};
 
 				let filename = format!("{}{}.{}", index, suffix, extension);
@@ -246,5 +279,33 @@ impl super::FromAndIntoDiskValue for Profile {
 	fn from_value(value: serde_json::Value, path: &Path) -> Result<Profile, serde_json::Error> {
 		let disk: DiskProfile = serde_json::from_value(value)?;
 		Ok(disk.into_profile(path))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn decodes_percent_encoded_svg_and_injects_missing_xmlns() {
+		let url = "data:image/svg+xml;charset=utf8,%3Csvg%20width%3D%2225%22%20height%3D%2225%22%3E%3Cpath%20d%3D%22M0%2C0%22%2F%3E%3C%2Fsvg%3E";
+		let ext = data_url_extension(url).unwrap();
+		assert_eq!(ext, "svg");
+		let decoded = String::from_utf8(decode_data_url_payload(url, ext).unwrap()).unwrap();
+		assert_eq!(decoded, r#"<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25"><path d="M0,0"/></svg>"#);
+	}
+
+	#[test]
+	fn preserves_raw_svg_with_existing_xmlns_and_percent_units() {
+		let url = r#"data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"></svg>"#;
+		let decoded = String::from_utf8(decode_data_url_payload(url, "svg").unwrap()).unwrap();
+		assert_eq!(decoded, r#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"></svg>"#);
+	}
+
+	#[test]
+	fn decodes_base64_png_unchanged() {
+		let url = "data:image/png;base64,iVBORw0KGgo=";
+		let bytes = decode_data_url_payload(url, "png").unwrap();
+		assert_eq!(bytes, vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 	}
 }
