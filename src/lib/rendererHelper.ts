@@ -102,6 +102,13 @@ function encodeCanvasPng(canvas: HTMLCanvasElement): string {
 	return "data:image/png;base64," + btoa(binary);
 }
 
+function hasValidDataUrlPayload(dataUrl: string): boolean {
+	if (!dataUrl || !dataUrl.startsWith("data:")) return false;
+	const commaIndex = dataUrl.indexOf(",");
+	if (commaIndex === -1) return false;
+	return dataUrl.slice(commaIndex + 1).trim().length > 0;
+}
+
 export function canvasToDataURL(canvas: HTMLCanvasElement, type: string = "image/png"): string {
 	let result = "";
 	try {
@@ -109,7 +116,7 @@ export function canvasToDataURL(canvas: HTMLCanvasElement, type: string = "image
 	} catch {
 		/* fall through to the manual encoder */
 	}
-	if (!result || result === "data:,") result = encodeCanvasPng(canvas);
+	if (!hasValidDataUrlPayload(result)) result = encodeCanvasPng(canvas);
 	return result;
 }
 
