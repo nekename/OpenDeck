@@ -17,7 +17,7 @@ built = { version = "0.8", features = ["dependency-tree", "git2"] }
 tauri = { version = "2.12", features = ["devtools", "tray-icon"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1.48", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 tokio-tungstenite = "0.28"
 tiny_http = "0.12"
 elgato-streamdeck = { version = "0.14", default-features = false, features = ["async"] }
@@ -26,12 +26,12 @@ image = { version = "0.25", default-features = false, features = ["bmp", "jpeg"]
 streamdeck-strip-render = { git = "https://github.com/FrostyCoolSlug/streamdeck-strip-render", rev = "23fa1399" }
 
 # Smaller utility libraries
-dashmap = { version = "6.1", features = ["serde"] }
+dashmap = { version = "6.2", features = ["serde"] }
 futures = "0.3"
 anyhow = "1.0"
 log = "0.4"
 log-panics = "2.1"
-open = "5.3"
+open = "5.4"
 tauri-plugin-log = "2.8"
 tauri-plugin-cors-fetch = "4.2"
 tauri-plugin-single-instance = { version = "2.4", features = ["deep-link"] }
@@ -40,9 +40,9 @@ tauri-plugin-dialog = "2.6"
 tauri-plugin-deep-link = "2.4"
 tauri-plugin-aptabase = "1.0"
 serde-inline-default = "1.0"
-serde_with = "3.16"
-json-patch = "4.1"
-os_info = "3.14"
+serde_with = "3.25"
+json-patch = "4.2"
+os_info = "3.15"
 urlencoding = "2.1"
 base64 = "0.22"
 reqwest = { version = "0.13", features = ["json"] }
