@@ -58,6 +58,34 @@ pub async fn get_devices() -> dashmap::DashMap<String, DeviceInfo> {
 	DEVICES.clone()
 }
 
+/// Read an image file and return it as a data URL, as the frontend only receives the path of a file dropped on Linux.
+#[command]
+pub async fn read_image_file(path: String) -> Result<String, Error> {
+	use base64::Engine;
+
+	let file_path = std::path::Path::new(&path);
+	let mime = match file_path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase().as_str() {
+		"png" => "image/png",
+		"jpg" | "jpeg" | "jpe" => "image/jpeg",
+		"webp" => "image/webp",
+		"gif" => "image/gif",
+		"bmp" => "image/bmp",
+		"svg" => "image/svg+xml",
+		"ico" => "image/x-icon",
+		"avif" => "image/avif",
+		"tif" | "tiff" => "image/tiff",
+		_ => return Err(Error::new("not an image file".to_owned())),
+	};
+
+	let bytes = tokio::fs::read(file_path).await?;
+	if bytes.len() > 20 * 1024 * 1024 {
+		return Err(Error::new("file too large".to_owned()));
+	}
+
+	let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+	Ok(format!("data:{mime};base64,{encoded}"))
+}
+
 pub async fn update_devices() {
 	let app = crate::APP_HANDLE.get().unwrap();
 	let _ = app.get_webview_window("main").unwrap().emit("devices", DEVICES.clone());
