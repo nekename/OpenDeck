@@ -63,7 +63,10 @@ impl DiskActionContext {
 /// Get the file extension for a data URL from its MIME subtype, e.g. `png` for `data:image/png;base64,...` and `svg` for `data:image/svg+xml,...`.
 fn data_url_extension(url: &str) -> Option<&str> {
 	let (_, subtype) = url.strip_prefix("data:")?.split_once(',')?.0.split_once('/')?;
-	subtype.split([';', '+']).next().filter(|extension| !extension.is_empty())
+	subtype
+		.split([';', '+'])
+		.next()
+		.filter(|extension| !extension.is_empty() && extension.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')))
 }
 
 #[derive(Serialize, Deserialize)]
