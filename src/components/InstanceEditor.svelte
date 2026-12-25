@@ -50,12 +50,10 @@
 
 	let dragActive = false;
 
-	// Dropping from a file manager gives the frontend no file, only Tauri's
-	// native event knows the path.
+	// WebKitGTK doesn't expose dropped files to the frontend, so Tauri's native drag and drop is enabled on Linux only,
+	// as it prevents HTML5 drag and drop from working on other platforms. The position is already in CSS pixels on Linux.
 	function isOverIcon(position: { x: number; y: number }) {
-		const scale = window.devicePixelRatio || 1;
-		const element = document.elementFromPoint(position.x / scale, position.y / scale);
-		return !!element?.closest("[data-drop-icon]");
+		return !!document.elementFromPoint(position.x, position.y)?.closest("[data-drop-icon]");
 	}
 
 	async function setImageFromPath(path: string) {

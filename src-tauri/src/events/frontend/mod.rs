@@ -58,10 +58,9 @@ pub async fn get_devices() -> dashmap::DashMap<String, DeviceInfo> {
 	DEVICES.clone()
 }
 
-/// Reads an image file and returns it as a data URL. When a file is dropped the
-/// frontend only receives the path, not the file itself.
+/// Read an image file and return it as a data URL, as the frontend only receives the path of a file dropped on Linux.
 #[command]
-pub async fn read_image_file(path: String) -> Result<String, String> {
+pub async fn read_image_file(path: String) -> Result<String, Error> {
 	use base64::Engine;
 
 	let file_path = std::path::Path::new(&path);
@@ -75,12 +74,12 @@ pub async fn read_image_file(path: String) -> Result<String, String> {
 		"ico" => "image/x-icon",
 		"avif" => "image/avif",
 		"tif" | "tiff" => "image/tiff",
-		_ => return Err("not an image file".to_owned()),
+		_ => return Err(Error::new("not an image file".to_owned())),
 	};
 
-	let bytes = std::fs::read(file_path).map_err(|e| e.to_string())?;
+	let bytes = tokio::fs::read(file_path).await?;
 	if bytes.len() > 20 * 1024 * 1024 {
-		return Err("file too large".to_owned());
+		return Err(Error::new("file too large".to_owned()));
 	}
 
 	let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
