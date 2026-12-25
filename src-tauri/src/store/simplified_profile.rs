@@ -106,7 +106,12 @@ impl From<ActionInstance> for DiskActionInstance {
 					};
 					data
 				} else {
-					image.split_once(',').unwrap().1.as_bytes().to_vec()
+					let data = urlencoding::decode_binary(image.split_once(',').unwrap().1.as_bytes()).into_owned();
+					match std::str::from_utf8(&data) {
+						// Standalone SVG files aren't rendered without a namespace.
+						Ok(svg) if extension == "svg" && !svg.contains("http://www.w3.org/2000/svg") => svg.replacen("<svg", r#"<svg xmlns="http://www.w3.org/2000/svg""#, 1).into_bytes(),
+						_ => data,
+					}
 				};
 
 				let filename = format!("{}{}.{}", index, suffix, extension);

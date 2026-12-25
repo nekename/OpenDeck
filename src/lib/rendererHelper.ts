@@ -9,15 +9,17 @@ export function getImage(image: string | undefined, fallback: string | undefined
 	if (!image) return fallback ? getImage(fallback, undefined) : "/alert.png";
 	if (image.startsWith("opendeck/")) return image.replace("opendeck", "");
 	if (!image.startsWith("data:")) return getWebserverUrl(image);
-	const svgxmlre = /^data:image\/svg\+xml(?!.*?;base64.*?)(?:;[\w=]*)*,(.+)/;
+	const svgxmlre = /^data:image\/svg\+xml(?!.*?;base64.*?)(?:;[\w=-]*)*,(.+)/;
 	const base64re = /^data:image\/(apng|avif|gif|jpeg|png|svg\+xml|webp|bmp|x-icon|tiff);base64,([A-Za-z0-9+/]+={0,2})?/;
 	if (svgxmlre.test(image)) {
 		let svg = (svgxmlre.exec(image) as RegExpExecArray)[1].replace(/\;$/, "");
 		try {
 			svg = decodeURIComponent(svg);
-		} finally {
-			image = "data:image/svg+xml," + encodeURIComponent(svg);
+		} catch {
+			// The SVG isn't percent-encoded and contains literal percent signs.
 		}
+		if (!svg.includes("http://www.w3.org/2000/svg")) svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+		image = "data:image/svg+xml," + encodeURIComponent(svg);
 	}
 	if (base64re.test(image)) {
 		const exec = base64re.exec(image)!;
