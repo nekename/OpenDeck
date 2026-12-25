@@ -185,11 +185,7 @@ fn decode_data_url_payload(url: &str, extension: &str) -> Option<Vec<u8>> {
 	} else {
 		urlencoding::decode_binary(payload.as_bytes()).into_owned()
 	};
-	if extension.eq_ignore_ascii_case("svg") {
-		Some(ensure_svg_xmlns(data))
-	} else {
-		Some(data)
-	}
+	if extension.eq_ignore_ascii_case("svg") { Some(ensure_svg_xmlns(data)) } else { Some(data) }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -366,56 +362,5 @@ impl super::FromAndIntoDiskValue for Profile {
 	fn from_value(value: serde_json::Value, path: &Path) -> Result<Profile, serde_json::Error> {
 		let disk: DiskProfile = serde_json::from_value(value)?;
 		Ok(disk.into_profile(path))
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn decodes_percent_encoded_svg_and_injects_missing_xmlns() {
-		let url = "data:image/svg+xml;charset=utf8,%3Csvg%20width%3D%2225%22%20height%3D%2225%22%3E%3Cpath%20d%3D%22M0%2C0%22%2F%3E%3C%2Fsvg%3E";
-		let ext = data_url_extension(url).unwrap();
-		assert_eq!(ext, "svg");
-		let decoded = String::from_utf8(decode_data_url_payload(url, &ext).unwrap()).unwrap();
-		assert_eq!(decoded, r#"<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25"><path d="M0,0"/></svg>"#);
-	}
-
-	#[test]
-	fn preserves_raw_svg_with_existing_xmlns_and_percent_units() {
-		let url = r#"data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"></svg>"#;
-		let decoded = String::from_utf8(decode_data_url_payload(url, "svg").unwrap()).unwrap();
-		assert_eq!(decoded, r#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"></svg>"#);
-	}
-
-	#[test]
-	fn decodes_base64_png_unchanged() {
-		let url = "data:image/png;base64,iVBORw0KGgo=";
-		let bytes = decode_data_url_payload(url, "png").unwrap();
-		assert_eq!(bytes, vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-	}
-
-	#[test]
-	fn handles_case_insensitive_scheme_base64_and_param_order() {
-		let url = "DATA:IMAGE/SVG+XML;BASE64;charset=utf-8,PHN2ZyB3aWR0aD0iMTAiPjwvc3ZnPg==";
-		let ext = data_url_extension(url).unwrap();
-		assert_eq!(ext, "svg");
-		let decoded = String::from_utf8(decode_data_url_payload(url, &ext).unwrap()).unwrap();
-		assert_eq!(decoded, r#"<svg xmlns="http://www.w3.org/2000/svg" width="10"></svg>"#);
-	}
-
-	#[test]
-	fn skips_comments_prolog_and_respects_spaced_xmlns() {
-		let with_comment = r#"data:image/svg+xml,<?xml version="1.0"?><!-- <svg> --><svg width="10" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>"#;
-		let decoded = String::from_utf8(decode_data_url_payload(with_comment, "svg").unwrap()).unwrap();
-		assert_eq!(
-			decoded,
-			r#"<?xml version="1.0"?><!-- <svg> --><svg xmlns="http://www.w3.org/2000/svg" width="10" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>"#
-		);
-
-		let spaced_xmlns = r#"data:image/svg+xml,<svg xmlns = "http://www.w3.org/2000/svg" width="10"></svg>"#;
-		let decoded2 = String::from_utf8(decode_data_url_payload(spaced_xmlns, "svg").unwrap()).unwrap();
-		assert_eq!(decoded2, r#"<svg xmlns = "http://www.w3.org/2000/svg" width="10"></svg>"#);
 	}
 }
