@@ -124,6 +124,20 @@ async fn main() {
 				let _ = hide_window(app.handle());
 			}
 
+			// WebKitGTK under-accounts SVG images in its memory cache, so drawing many unique SVG key images grows
+			// the web process by up to ~1 GB before the cache is pruned (https://bugs.webkit.org/show_bug.cgi?id=333413).
+			// The DocumentViewer cache model keeps no unused ("dead") resources in the memory cache, which keeps the
+			// web process flat; images that are no longer in use are simply loaded and decoded again when needed.
+			#[cfg(target_os = "linux")]
+			if let Some(window) = app.get_webview_window("main") {
+				let _ = window.with_webview(|webview| {
+					use webkit2gtk::{CacheModel, WebContextExt, WebViewExt};
+					if let Some(context) = webview.inner().context() {
+						context.set_cache_model(CacheModel::DocumentViewer);
+					}
+				});
+			}
+
 			let old = app.path().config_dir().unwrap().join("com.amansprojects.opendeck");
 			if old.exists() {
 				let _ = std::fs::rename(old, app.path().app_config_dir().unwrap());
