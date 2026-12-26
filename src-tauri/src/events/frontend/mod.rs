@@ -89,6 +89,7 @@ pub async fn read_image_file(path: String) -> Result<String, Error> {
 pub async fn update_devices() {
 	let app = crate::APP_HANDLE.get().unwrap();
 	let _ = app.get_webview_window("main").unwrap().emit("devices", DEVICES.clone());
+	crate::tray::refresh();
 }
 
 #[command]
