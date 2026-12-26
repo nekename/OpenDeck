@@ -53,6 +53,36 @@
 	</branding>
 
 	<releases>
+		<release version="2.14.4" date="2026-12-26">
+			<url type="details">https://github.com/nekename/OpenDeck/releases/tag/v2.14.4</url>
+			<description>
+				<ul>
+					<li>fix: skip unreadable plugin directory entries instead of panicking (#482)</li>
+					<li>fix: add microphone, camera, Bluetooth and local network usage descriptions to Info.plist so macOS doesn't kill plugins (#492)</li>
+					<li>fix: prevent deadlocks from locks held across awaits in the application watcher and device wake routine (#493)</li>
+					<li>fix: prevent malformed input from crashing the WebSocket and asset servers (#494)</li>
+					<li>fix: stop one slow plugin from blocking events to all plugins and deliver queued events only once (#495)</li>
+					<li>fix: prevent panic when saving profiles containing data URLs without a MIME subtype (#496)</li>
+					<li>fix: handle recoverable errors during startup and exit instead of aborting or panicking (#497)</li>
+					<li>fix: only set permissions on plugin executables that are not already executable (#501)</li>
+					<li>fix: detect frontend dev server readiness before starting the VS Code debugger (#507)</li>
+					<li>fix: fall back to the unmodified image path when no file with an appended extension exists (#530)</li>
+					<li>fix: prevent hangs on exit, shutdown and restart by running cleanup unconstrained and active window lookups on the blocking pool (#531)</li>
+					<li>fix: send willAppear and willDisappear to child actions when moving or copying Multi Actions (#537)</li>
+					<li>fix: subscribe to device updates before fetching devices to avoid missing registrations on startup (#538)</li>
+					<li>fix: prevent images set by plugins during instance creation or moves from being overwritten (#541)</li>
+					<li>fix: prevent key images from being rotated twice while pressed (#544)</li>
+					<li>fix: send willAppear to existing action instances after installing a plugin (#540)</li>
+					<li>fix: skip active window monitoring when no application profiles are configured</li>
+					<li>docs: add UTM tracking params to Tacto links</li>
+					<li>fix: decode percent-encoded SVG data URLs and inject missing xmlns (#557)</li>
+					<li>fix: accept images dropped on the instance editor icon on Linux (#515)</li>
+					<li>fix: limit WebKitGTK memory cache to stop web process growth from SVG key images (#552)</li>
+					<li>chore: update dependencies</li>
+					<li>fix: handle malformed profile IDs and image MIME subtypes when saving profiles</li>
+				</ul>
+			</description>
+		</release>
 		<release version="2.14.3" date="2026-11-28">
 			<url type="details">https://github.com/nekename/OpenDeck/releases/tag/v2.14.3</url>
 			<description>
