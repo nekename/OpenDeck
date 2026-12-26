@@ -17,6 +17,8 @@
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
+	export let height = 256;
+	export let resizing = false;
 
 	async function iframeOnLoad(event: Event, instance: ActionInstance) {
 		const iframe = iframes[instance.context] ?? event.target;
@@ -76,7 +78,6 @@
 		if (iframePopupsOpen.length == 0) {
 			iframeContainer.style.position = "";
 			iframeContainer.style.width = "";
-			iframeContainer.style.height = "";
 			iframeContainer.style.padding = "";
 			iframeContainer.style.zIndex = "0";
 			iframeContainer.style.maxHeight = "";
@@ -95,11 +96,10 @@
 			iframe.style.height = "calc(100% - 72px)";
 			iframe.style.display = "block";
 
-			iframePopupsOpen.push(data.payload);
+			iframePopupsOpen = [...iframePopupsOpen, data.payload];
 
 			iframeContainer.style.position = "absolute";
 			iframeContainer.style.width = "100%";
-			iframeContainer.style.height = "100%";
 			iframeContainer.style.padding = "36px";
 			iframeContainer.style.zIndex = "20";
 			iframeContainer.style.maxHeight = "100vh";
@@ -188,7 +188,7 @@
 	}}
 />
 
-<div class="grow min-h-64 max-h-96 overflow-auto bg-neutral-800 border-t border-neutral-700" bind:this={iframeContainer}>
+<div class="shrink-0 overflow-auto bg-neutral-800" style:height={iframePopupsOpen.length > 0 ? "100%" : `${height}px`} bind:this={iframeContainer}>
 	<button
 		bind:this={iframeClosePopup}
 		on:click={() => closePopup(iframePopupsOpen[iframePopupsOpen.length - 1])}
@@ -202,6 +202,7 @@
 				title={$t("property_inspector.title")}
 				class="w-full h-full hidden"
 				class:block!={$inspectedInstance == instance.context}
+				class:pointer-events-none={resizing}
 				src={getWebserverUrl(instance.action.property_inspector + "|opendeck_property_inspector")}
 				name={instance.context}
 				bind:this={iframes[instance.context]}

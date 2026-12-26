@@ -126,7 +126,7 @@
 	}}
 />
 
-<div class="px-6 pt-6 pb-4 text-neutral-300">
+<div class="shrink-0 px-6 pt-6 pb-4 text-neutral-300">
 	<button class="float-right text-xl" on:click={() => ($inspectedParentAction = null)} aria-label={$t("settings.close")}>✕</button>
 	<h1 class="font-semibold text-2xl">{parentUuid == "opendeck.toggleaction" ? $t("parent_action_view.toggle") : $t("parent_action_view.multi")}</h1>
 </div>
@@ -134,7 +134,7 @@
 <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 <div
 	bind:this={listEl}
-	class="flex flex-col h-128 overflow-auto"
+	class="flex flex-col grow min-h-0 overflow-auto"
 	on:click={() => ($inspectedInstance = null)}
 	role="list"
 	aria-label="{parentUuid == 'opendeck.toggleaction' ? $t('parent_action_view.toggle') : $t('parent_action_view.multi')} {$t('parent_action_view.children')}"
