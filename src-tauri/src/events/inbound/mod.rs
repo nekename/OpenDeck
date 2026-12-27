@@ -42,7 +42,7 @@ pub struct ContextAndPayloadEvent<T, C = ActionContext> {
 #[serde(tag = "event")]
 #[serde(rename_all = "camelCase")]
 pub enum InboundEventType {
-	RegisterDevice(PayloadEvent<crate::shared::DeviceInfo>),
+	RegisterDevice(PayloadEvent<crate::shared::DeviceRegistration>),
 	DeregisterDevice(PayloadEvent<String>),
 	RerenderImages(PayloadEvent<String>),
 	KeyDown(PayloadEvent<devices::PressPayload>),
@@ -119,7 +119,7 @@ pub async fn process_incoming_message(data: Result<Message, Error>, uuid: &str, 
 			}
 
 			if let Some(device_id) = match &decoded {
-				InboundEventType::RegisterDevice(event) => Some(&event.payload.id),
+				InboundEventType::RegisterDevice(event) => Some(&event.payload.device.id),
 				InboundEventType::DeregisterDevice(event) => Some(&event.payload),
 				InboundEventType::RerenderImages(event) => Some(&event.payload),
 				InboundEventType::KeyDown(event) => Some(&event.payload.device),
