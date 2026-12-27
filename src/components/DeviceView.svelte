@@ -107,12 +107,13 @@
 	$: overflowsX = Math.max(device.columns, device.encoders, device.touchpoints) > 8;
 	$: overflowsY = device.rows + Math.min(device.encoders, 1) + Math.min(device.touchpoints, 1) > 4;
 	$: candidateExplicitLayout = getExplicitLayout(device);
-	$: explicitControls = filterExplicitControls(candidateExplicitLayout?.controls ?? [], profile);
+	$: explicitControls = candidateExplicitLayout ? filterExplicitControls(candidateExplicitLayout.controls, profile, candidateExplicitLayout.canvas) : [];
 	$: explicitLayout = candidateExplicitLayout && explicitControls.length > 0 ? candidateExplicitLayout : undefined;
+	$: explicitSurfaces = explicitLayout ? filterExplicitSurfaces(explicitLayout.surfaces ?? [], explicitLayout.canvas) : [];
 	$: explicitNavigationRows = buildNavigationRows(explicitControls);
 	$: navigationOrderedControls = explicitNavigationRows.flat();
-	$: surfaceLookup = new Map((explicitLayout?.surfaces ?? []).map((surface) => [surface.id, surface]));
-	$: selectedTouchStripSurfaces = getSelectedTouchStripSurfaces(explicitLayout, explicitControls, $inspectedInstance, device.id, profile.id);
+	$: surfaceLookup = new Map(explicitSurfaces.map((surface) => [surface.id, surface]));
+	$: selectedTouchStripSurfaces = getSelectedTouchStripSurfaces(explicitSurfaces, explicitControls, $inspectedInstance, device.id, profile.id);
 	let layoutViewportWidth = 0;
 	let layoutViewportHeight = 0;
 	$: explicitScale = explicitLayout ? calculateLayoutScale(explicitLayout, layoutViewportWidth, layoutViewportHeight) : 1;
@@ -206,20 +207,61 @@
 		[focusedRow, focusedCol] = rowColFromFlatIndex(index);
 	}
 
-	function isControlInBounds(control: DeviceLayoutControl, activeProfile: Profile): boolean {
+	function filterExplicitSurfaces(surfaces: DeviceLayoutSurface[], canvas: { width: number; height: number }): DeviceLayoutSurface[] {
+		const seen = new Set<string>();
+		const result: DeviceLayoutSurface[] = [];
+		for (const surface of surfaces) {
+			if (
+				!surface.id ||
+				!Number.isFinite(surface.x) ||
+				!Number.isFinite(surface.y) ||
+				!Number.isFinite(surface.width) ||
+				!Number.isFinite(surface.height) ||
+				surface.x < 0 ||
+				surface.y < 0 ||
+				surface.width <= 0 ||
+				surface.height <= 0 ||
+				surface.x + surface.width > canvas.width ||
+				surface.y + surface.height > canvas.height ||
+				seen.has(surface.id)
+			) {
+				continue;
+			}
+			seen.add(surface.id);
+			result.push(surface);
+		}
+		return result;
+	}
+
+	function isControlInBounds(control: DeviceLayoutControl, activeProfile: Profile, canvas: { width: number; height: number }): boolean {
 		const bounds = getControlBounds(control);
-		if (bounds.width <= 0 || bounds.height <= 0 || control.position < 0) return false;
+		if (
+			!Number.isFinite(bounds.x) ||
+			!Number.isFinite(bounds.y) ||
+			!Number.isFinite(bounds.width) ||
+			!Number.isFinite(bounds.height) ||
+			!Number.isFinite(control.position) ||
+			bounds.width <= 0 ||
+			bounds.height <= 0 ||
+			bounds.x < 0 ||
+			bounds.y < 0 ||
+			bounds.x + bounds.width > canvas.width ||
+			bounds.y + bounds.height > canvas.height ||
+			control.position < 0
+		) {
+			return false;
+		}
 		if (control.controller == "Encoder") return control.position < activeProfile.sliders.length;
 		if (control.controller == "Infobar") return control.position < activeProfile.infobars.length;
 		if (control.controller == "Keypad") return control.position < activeProfile.keys.length;
 		return false;
 	}
 
-	function filterExplicitControls(controls: DeviceLayoutControl[], activeProfile: Profile): DeviceLayoutControl[] {
+	function filterExplicitControls(controls: DeviceLayoutControl[], activeProfile: Profile, canvas: { width: number; height: number }): DeviceLayoutControl[] {
 		const seen = new Set<string>();
 		const result: DeviceLayoutControl[] = [];
 		for (const control of controls) {
-			if (!isControlInBounds(control, activeProfile)) continue;
+			if (!isControlInBounds(control, activeProfile, canvas)) continue;
 			const key = `${control.controller}:${control.position}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
@@ -310,13 +352,13 @@
 	}
 
 	function getSelectedTouchStripSurfaces(
-		layout: DeviceLayout | undefined,
+		surfaces: DeviceLayoutSurface[],
 		controls: DeviceLayoutControl[],
 		inspected: string | Context | null,
 		deviceId: string,
 		profileId: string,
 	): DeviceLayoutSurface[] {
-		if (!layout || !inspected) return [];
+		if (surfaces.length === 0 || !inspected) return [];
 		const selectedSurfaces = new Set<string>();
 		for (const control of controls) {
 			if (!isTouchStripControl(control) || !control.surface) continue;
@@ -332,7 +374,7 @@
 				selectedSurfaces.add(control.surface);
 			}
 		}
-		return (layout.surfaces ?? []).filter((surface) => surface.width > 0 && surface.height > 0 && selectedSurfaces.has(surface.id));
+		return surfaces.filter((surface) => selectedSurfaces.has(surface.id));
 	}
 </script>
 
@@ -366,7 +408,7 @@
 					style={`width: ${explicitLayout.canvas.width}px; height: ${explicitLayout.canvas.height}px; transform: scale(${explicitScale}); transform-origin: top left;`}
 					role="rowgroup"
 				>
-					{#each (explicitLayout.surfaces ?? []).filter((surface) => surface.width > 0 && surface.height > 0 && isTouchStripSurface(surface)) as surface}
+					{#each explicitSurfaces.filter((surface) => isTouchStripSurface(surface)) as surface}
 						<div class="device-layout-surface device-layout-surface-touchpanel" style={surfaceStyle(surface)} aria-hidden="true"></div>
 					{/each}
 					{#each selectedTouchStripSurfaces as surface}

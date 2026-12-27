@@ -82,6 +82,16 @@ pub struct DeviceLayoutSurface {
 	pub pixel_height: Option<u16>,
 }
 
+impl DeviceLayoutSurface {
+	fn is_valid_in(&self, canvas: &DeviceLayoutCanvas) -> bool {
+		!self.id.is_empty()
+			&& self.width > 0
+			&& self.height > 0
+			&& u32::from(self.x) + u32::from(self.width) <= u32::from(canvas.width)
+			&& u32::from(self.y) + u32::from(self.height) <= u32::from(canvas.height)
+	}
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum DeviceLayoutSurfaceKind {
 	#[serde(rename = "display")]
@@ -131,12 +141,22 @@ impl DeviceLayoutControl {
 		}
 	}
 
-	fn is_valid_for(&self, device: &DeviceInfo) -> bool {
-		let has_geometry = match self {
-			Self::Rect { width, height, .. } => *width > 0 && *height > 0,
-			Self::Circle { r, .. } => *r > 0,
+	fn surface_mut(&mut self) -> &mut Option<String> {
+		match self {
+			Self::Rect { surface, .. } | Self::Circle { surface, .. } => surface,
+		}
+	}
+
+	fn is_valid_for(&self, device: &DeviceInfo, canvas: &DeviceLayoutCanvas) -> bool {
+		let fits_canvas = match self {
+			Self::Rect { x, y, width, height, .. } => {
+				*width > 0 && *height > 0 && u32::from(*x) + u32::from(*width) <= u32::from(canvas.width) && u32::from(*y) + u32::from(*height) <= u32::from(canvas.height)
+			}
+			Self::Circle { cx, cy, r, .. } => {
+				*r > 0 && *cx >= *r && *cy >= *r && u32::from(*cx) + u32::from(*r) <= u32::from(canvas.width) && u32::from(*cy) + u32::from(*r) <= u32::from(canvas.height)
+			}
 		};
-		if !has_geometry {
+		if !fits_canvas {
 			return false;
 		}
 		let (controller, position) = self.controller_and_position();
@@ -150,8 +170,42 @@ impl DeviceLayoutControl {
 	}
 }
 
+fn validate_device_layout(mut layout: DeviceLayout, device: &DeviceInfo) -> Option<DeviceLayout> {
+	if layout.canvas.width == 0 || layout.canvas.height == 0 {
+		return None;
+	}
+	let canvas = layout.canvas.clone();
+	let mut valid_surfaces = std::collections::HashSet::new();
+	layout.surfaces.retain(|surface| surface.is_valid_in(&canvas) && valid_surfaces.insert(surface.id.clone()));
+
+	let mut seen_controls = std::collections::HashSet::new();
+	layout.controls.retain_mut(|control| {
+		if !control.is_valid_for(device, &canvas) {
+			return false;
+		}
+		let (controller, position) = control.controller_and_position();
+		let key = (controller.to_owned(), position);
+		if !seen_controls.insert(key.clone()) {
+			return false;
+		}
+		let surface = control.surface_mut();
+		if let Some(surface_id) = surface.as_deref()
+			&& !valid_surfaces.contains(surface_id)
+		{
+			log::warn!("Clearing unresolved surface reference {:?} on {} {} for device {}", surface_id, key.0, key.1, device.id);
+			*surface = None;
+		}
+		true
+	});
+
+	(!layout.controls.is_empty()).then_some(layout)
+}
+
 /// Rich device registration payload. Flattened `DeviceInfo` preserves full
 /// wire compatibility with existing plugins that send only top-level fields.
+/// `layout_version` and `layout` are kept as untyped JSON values so payloads
+/// using a future or malformed layout schema still register cleanly and fall
+/// back to the legacy renderer instead of failing deserialisation.
 #[serde_inline_default]
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -159,9 +213,9 @@ pub struct DeviceRegistration {
 	#[serde(flatten)]
 	pub device: DeviceInfo,
 	#[serde_inline_default(None)]
-	pub layout_version: Option<u8>,
+	pub layout_version: Option<serde_json::Value>,
 	#[serde_inline_default(None)]
-	pub layout: Option<DeviceLayout>,
+	pub layout: Option<serde_json::Value>,
 }
 
 /// Device metadata stored internally and emitted to the frontend.
@@ -172,25 +226,31 @@ pub struct DeviceDescriptor {
 	#[serde(flatten)]
 	pub device: DeviceInfo,
 	#[serde_inline_default(None)]
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub layout_version: Option<u8>,
 	#[serde_inline_default(None)]
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub layout: Option<DeviceLayout>,
 }
 
 impl From<DeviceRegistration> for DeviceDescriptor {
 	fn from(value: DeviceRegistration) -> Self {
-		let layout = match (value.layout_version, value.layout) {
-			(Some(DEVICE_LAYOUT_VERSION), Some(mut layout)) if layout.canvas.width > 0 && layout.canvas.height > 0 => {
-				layout.surfaces.retain(|surface| surface.width > 0 && surface.height > 0);
-				let mut seen = std::collections::HashSet::new();
-				layout.controls.retain(|control| {
-					if !control.is_valid_for(&value.device) {
-						return false;
-					}
-					let (controller, position) = control.controller_and_position();
-					seen.insert((controller.to_owned(), position))
-				});
-				(!layout.controls.is_empty()).then_some(layout)
+		let layout = match (value.layout_version.as_ref(), value.layout) {
+			(Some(version), Some(raw_layout)) if version.as_u64() == Some(u64::from(DEVICE_LAYOUT_VERSION)) => match serde_json::from_value::<DeviceLayout>(raw_layout) {
+				Ok(layout) => validate_device_layout(layout, &value.device),
+				Err(error) => {
+					log::warn!("Ignoring malformed v{} device layout for {}: {}", DEVICE_LAYOUT_VERSION, value.device.id, error);
+					None
+				}
+			},
+			(Some(version), Some(_)) => {
+				log::warn!(
+					"Ignoring unsupported device layoutVersion {} for {} (supported: {}); falling back to legacy layout",
+					version,
+					value.device.id,
+					DEVICE_LAYOUT_VERSION
+				);
+				None
 			}
 			_ => None,
 		};
@@ -800,5 +860,181 @@ mod layout_tests {
 		assert_eq!(layout.controls[0].controller_and_position(), ("Keypad", 0));
 		assert_eq!(layout.controls[1].controller_and_position(), ("Keypad", 2));
 		assert_eq!(layout.controls[2].controller_and_position(), ("Encoder", 0));
+	}
+
+	#[test]
+	fn ignores_future_layout_version_with_incompatible_schema_and_malformed_v1() {
+		let future_schema = r#"{
+			"id": "dev-future",
+			"name": "Future Deck",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 2,
+			"type": 7,
+			"layoutVersion": 2,
+			"layout": {
+				"canvas": { "width": "800mm", "height": "480mm" },
+				"layers": [
+					{ "shape": "polygon", "points": [[0, 0], [100, 0], [50, 100]] }
+				]
+			}
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(future_schema).unwrap());
+		assert_eq!(desc.id, "dev-future");
+		assert_eq!(desc.rows, 2);
+		assert_eq!(desc.columns, 5);
+		assert!(desc.layout.is_none());
+		assert!(desc.layout_version.is_none());
+
+		let string_version = r#"{
+			"id": "dev-string-ver",
+			"name": "Future Deck",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 0,
+			"type": 0,
+			"layoutVersion": "2.0",
+			"layout": { "unexpected": true }
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(string_version).unwrap());
+		assert_eq!(desc.id, "dev-string-ver");
+		assert!(desc.layout.is_none());
+		assert!(desc.layout_version.is_none());
+
+		let malformed_v1 = r#"{
+			"id": "dev-malformed",
+			"name": "Malformed Deck",
+			"rows": 2,
+			"columns": 5,
+			"encoders": 0,
+			"type": 0,
+			"layoutVersion": 1,
+			"layout": {
+				"canvas": { "width": 800, "height": 480 },
+				"controls": [
+					{ "controller": "Keypad", "position": 0, "shape": "triangle", "x": 0, "y": 0 }
+				]
+			}
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(malformed_v1).unwrap());
+		assert_eq!(desc.id, "dev-malformed");
+		assert!(desc.layout.is_none());
+		assert!(desc.layout_version.is_none());
+	}
+
+	#[test]
+	fn validates_canvas_bounds_and_surface_references() {
+		let json = r#"{
+			"id": "dev-bounds",
+			"name": "Bounds Test",
+			"rows": 2,
+			"columns": 3,
+			"encoders": 2,
+			"touchpoints": 0,
+			"infobars": 0,
+			"type": 7,
+			"layoutVersion": 1,
+			"layout": {
+				"canvas": { "width": 400, "height": 200, "unit": "px" },
+				"surfaces": [
+					{ "id": "", "kind": "display", "x": 0, "y": 0, "width": 100, "height": 100 },
+					{ "id": "overflow", "kind": "display", "x": 350, "y": 0, "width": 100, "height": 100 },
+					{ "id": "keys", "kind": "display", "x": 0, "y": 0, "width": 400, "height": 120 },
+					{ "id": "keys", "kind": "touchstrip", "x": 0, "y": 120, "width": 400, "height": 80 }
+				],
+				"controls": [
+					{ "controller": "Keypad", "position": 0, "shape": "rect", "x": 0, "y": 0, "width": 100, "height": 100, "surface": "keys" },
+					{ "controller": "Keypad", "position": 1, "shape": "rect", "x": 350, "y": 0, "width": 100, "height": 100, "surface": "keys" },
+					{ "controller": "Keypad", "position": 2, "shape": "rect", "x": 110, "y": 10, "width": 80, "height": 80, "surface": "missing" },
+					{ "controller": "Keypad", "position": 3, "shape": "rect", "x": 200, "y": 10, "width": 80, "height": 80, "surface": "overflow" },
+					{ "controller": "Encoder", "position": 0, "shape": "circle", "cx": 15, "cy": 150, "r": 20 },
+					{ "controller": "Encoder", "position": 1, "shape": "circle", "cx": 385, "cy": 150, "r": 20 },
+					{ "controller": "Keypad", "position": 4, "shape": "circle", "cx": 360, "cy": 160, "r": 40 }
+				]
+			}
+		}"#;
+		let desc = DeviceDescriptor::from(serde_json::from_str::<DeviceRegistration>(json).unwrap());
+		let layout = desc.layout.expect("valid in-canvas controls should remain");
+
+		// Only the first valid "keys" surface should remain (empty, overflowing, and duplicate IDs dropped).
+		assert_eq!(layout.surfaces.len(), 1);
+		assert_eq!(layout.surfaces[0].id, "keys");
+		assert_eq!(layout.surfaces[0].kind, Some(DeviceLayoutSurfaceKind::Display));
+
+		// Kept: Keypad 0 (valid + valid surface), Keypad 2 & 3 (valid + dangling surface cleared), Keypad 4 (circle exactly touching edge).
+		// Dropped: Keypad 1 (rect x+w=450 > 400), Encoder 0 (circle cx=15 < r=20), Encoder 1 (circle cx+r=405 > 400).
+		assert_eq!(layout.controls.len(), 4);
+		assert_eq!(layout.controls[0].controller_and_position(), ("Keypad", 0));
+		assert_eq!(layout.controls[1].controller_and_position(), ("Keypad", 2));
+		assert_eq!(layout.controls[2].controller_and_position(), ("Keypad", 3));
+		assert_eq!(layout.controls[3].controller_and_position(), ("Keypad", 4));
+
+		fn surface_of(c: &DeviceLayoutControl) -> Option<&str> {
+			match c {
+				DeviceLayoutControl::Rect { surface, .. } | DeviceLayoutControl::Circle { surface, .. } => surface.as_deref(),
+			}
+		}
+		assert_eq!(surface_of(&layout.controls[0]), Some("keys"));
+		assert_eq!(surface_of(&layout.controls[1]), None);
+		assert_eq!(surface_of(&layout.controls[2]), None);
+		assert_eq!(surface_of(&layout.controls[3]), None);
+	}
+
+	#[test]
+	fn inbound_register_device_handles_v1_future_version_and_legacy_serialization() {
+		use crate::events::inbound::InboundEventType;
+
+		let v1_event = r#"{
+			"event": "registerDevice",
+			"payload": {
+				"id": "dev-ws-v1",
+				"name": "WS V1",
+				"rows": 1,
+				"columns": 2,
+				"encoders": 0,
+				"type": 0,
+				"layoutVersion": 1,
+				"layout": {
+					"canvas": { "width": 200, "height": 100 },
+					"controls": [
+						{ "controller": "Keypad", "position": 0, "shape": "rect", "x": 0, "y": 0, "width": 100, "height": 100 }
+					]
+				}
+			}
+		}"#;
+		let InboundEventType::RegisterDevice(v1) = serde_json::from_str::<InboundEventType>(v1_event).unwrap() else {
+			panic!("expected RegisterDevice");
+		};
+		let desc = DeviceDescriptor::from(v1.payload);
+		assert_eq!(desc.layout_version, Some(DEVICE_LAYOUT_VERSION));
+		assert!(desc.layout.is_some());
+
+		let v2_event = r#"{
+			"event": "registerDevice",
+			"payload": {
+				"id": "dev-ws-v2",
+				"name": "WS V2",
+				"rows": 2,
+				"columns": 5,
+				"encoders": 0,
+				"type": 0,
+				"layoutVersion": 2,
+				"layout": {
+					"canvas": { "width": "800mm", "height": "480mm" },
+					"controls": [{ "shape": "polygon", "points": [[0, 0], [10, 0], [10, 10]] }]
+				}
+			}
+		}"#;
+		let InboundEventType::RegisterDevice(v2) = serde_json::from_str::<InboundEventType>(v2_event).unwrap() else {
+			panic!("expected RegisterDevice");
+		};
+		let desc = DeviceDescriptor::from(v2.payload);
+		assert_eq!(desc.id, "dev-ws-v2");
+		assert!(desc.layout.is_none());
+		assert!(desc.layout_version.is_none());
+
+		let serialised = serde_json::to_value(&desc).unwrap();
+		assert!(serialised.get("layoutVersion").is_none());
+		assert!(serialised.get("layout").is_none());
 	}
 }
