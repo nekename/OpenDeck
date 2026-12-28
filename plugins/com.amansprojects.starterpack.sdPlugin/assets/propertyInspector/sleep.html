@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<script>
+			let update = () => {};
+
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+				const websocket = new WebSocket("ws://127.0.0.1:" + inPort);
+				inActionInfo = JSON.parse(inActionInfo);
+				websocket.onopen = () => {
+					websocket.send(
+						JSON.stringify({
+							event: inRegisterEvent,
+							uuid: inPropertyInspectorUUID,
+						}),
+					);
+				};
+
+				const device = document.getElementById("device");
+				const devices = document.getElementById("devices");
+
+				const setDevices = (ids, selected) => {
+					if (selected && selected != "all" && !ids.includes(selected)) ids = [...ids, selected];
+					devices.innerHTML = "";
+					for (const id of ids) {
+						const option = document.createElement("option");
+						option.value = id;
+						option.innerText = id;
+						devices.appendChild(option);
+					}
+					device.value = selected;
+				};
+				setDevices([], inActionInfo.payload.settings.device ?? "");
+
+				update = () => {
+					websocket.send(
+						JSON.stringify({
+							event: "setSettings",
+							context: inActionInfo.context,
+							payload: {
+								device: device.value || null,
+							},
+						}),
+					);
+				};
+
+				websocket.onmessage = (event) => {
+					const data = JSON.parse(event.data);
+					if (data.event == "sendToPropertyInspector" && data.payload.event == "updateDevices") {
+						setDevices(data.payload.devices, device.value);
+					}
+				};
+			}
+		</script>
+		<link rel="stylesheet" href="sdpi.css" />
+	</head>
+	<body>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Device</div>
+			<select id="device" onchange="update()" class="sdpi-item-value select">
+				<option value="">This device</option>
+				<option value="all">All devices</option>
+				<optgroup id="devices" label="Specific device"></optgroup>
+			</select>
+		</div>
+	</body>
+</html>

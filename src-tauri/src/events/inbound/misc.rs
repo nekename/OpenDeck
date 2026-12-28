@@ -65,3 +65,20 @@ pub async fn device_brightness(event: DeviceBrightnessEvent) -> Result<(), anyho
 	app_handle.get_webview_window("main").unwrap().emit("device_brightness", event)?;
 	Ok(())
 }
+
+#[derive(Deserialize)]
+pub struct SleepDeviceEvent {
+	device: Option<String>,
+}
+
+pub async fn sleep_device(event: SleepDeviceEvent) -> Result<(), anyhow::Error> {
+	let device_ids = match event.device {
+		Some(device) if !crate::shared::DEVICES.contains_key(&device) => return Err(anyhow::anyhow!("device {device} is not connected")),
+		Some(device) => vec![device],
+		None => crate::shared::DEVICES.iter().map(|entry| entry.id.clone()).collect(),
+	};
+	for device in device_ids {
+		crate::device_sleep::sleep_device(device).await?;
+	}
+	Ok(())
+}
