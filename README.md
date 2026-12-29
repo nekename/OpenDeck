@@ -10,7 +10,7 @@ OpenDeck is a desktop application for using stream controller devices like the E
 Only Elgato hardware is officially supported, but plugins are available for support for other hardware vendors.
 
 > [!TIP]
-> No Stream Deck in front of you? Use OpenDeck with [Tacto](https://tacto.live/) to turn any smartphone into one!
+> No Stream Deck in front of you? Use OpenDeck with [Tacto](https://tacto.live/?utm_source=github&utm_medium=referral&utm_campaign=opendeck&utm_content=readme) to turn any smartphone into one!
 
 If you would like to support development of OpenDeck, consider sponsoring me on [GitHub Sponsors](https://github.com/sponsors/nekename), [Ko-fi](https://ko-fi.com/nekename) or [Liberapay](https://liberapay.com/nekename)! Considering that the power of your Stream Deck comes from the software you use with it, just $5 (only 2.5% of the cost of a Stream Deck+) goes a long way.
 

@@ -76,10 +76,12 @@ async fn main() {
 		.invoke_handler(tauri::generate_handler![
 			frontend::restart,
 			frontend::get_devices,
+			frontend::read_image_file,
 			frontend::get_port_base,
 			frontend::get_categories,
 			frontend::get_localisations,
 			frontend::get_applications,
+			frontend::set_application_manager_open,
 			frontend::get_application_profiles,
 			frontend::set_application_profiles,
 			frontend::get_fonts,
@@ -121,6 +123,20 @@ async fn main() {
 			#[cfg(not(windows))]
 			if std::env::args().any(|v| v == "--hide") {
 				let _ = hide_window(app.handle());
+			}
+
+			// WebKitGTK under-accounts SVG images in its memory cache, so drawing many unique SVG key images grows
+			// the web process by up to ~1 GB before the cache is pruned (https://bugs.webkit.org/show_bug.cgi?id=333413).
+			// The DocumentViewer cache model keeps no unused ("dead") resources in the memory cache, which keeps the
+			// web process flat; images that are no longer in use are simply loaded and decoded again when needed.
+			#[cfg(target_os = "linux")]
+			if let Some(window) = app.get_webview_window("main") {
+				let _ = window.with_webview(|webview| {
+					use webkit2gtk::{CacheModel, WebContextExt, WebViewExt};
+					if let Some(context) = webview.inner().context() {
+						context.set_cache_model(CacheModel::DocumentViewer);
+					}
+				});
 			}
 
 			let old = app.path().config_dir().unwrap().join("com.amansprojects.opendeck");
