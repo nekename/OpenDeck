@@ -3758,6 +3758,7 @@ dependencies = [
  "serde-inline-default",
  "serde_json",
  "serde_with",
+ "socket2",
  "streamdeck-strip-render",
  "sysinfo",
  "tauri",
