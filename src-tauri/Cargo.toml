@@ -20,6 +20,7 @@ serde_json = "1.0"
 tokio = { version = "1.55", features = ["full"] }
 tokio-tungstenite = "0.28"
 tiny_http = "0.12"
+socket2 = "0.6"
 elgato-streamdeck = { version = "0.14", default-features = false, features = ["async"] }
 hidapi = "2.6"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg"] }

@@ -20,6 +20,12 @@ pub async fn init_webserver(prefix: PathBuf) {
 	let server = {
 		let listener = std::net::TcpListener::bind(format!("127.0.0.1:{}", *super::PORT_BASE + 2)).unwrap();
 
+		// tiny_http sends each response in multiple small writes, causing ~40 ms stalls from Nagle's algorithm + delayed ACK.
+		// Set TCP_NODELAY on the listener so connections accepted internally by tiny_http inherit it.
+		if let Err(error) = socket2::SockRef::from(&listener).set_tcp_nodelay(true) {
+			log::warn!("Failed to set TCP_NODELAY on webserver socket: {error}");
+		}
+
 		#[cfg(windows)]
 		{
 			use std::os::windows::io::AsRawSocket;
