@@ -153,6 +153,8 @@
 	// Canvas resolution defaults to a square `size`, but rectangular controllers (e.g. the Neo's infobar) can override this.
 	export let width: number = size;
 	export let height: number = size;
+	// Only redraw when the rotation changes, not on every settings change.
+	$: rotation = $settings?.rotation;
 	$: (async () => {
 		const sl = structuredClone(slot);
 		if (!sl) {
@@ -168,7 +170,7 @@
 			const unlock = await lock.lock();
 			try {
 				let fallback = sl.action.states[sl.current_state]?.image ?? sl.action.icon;
-				if (state && canvas) await renderImage(canvas, context, state, fallback, showOk, showAlert, true, active, pressed, $settings?.rotation);
+				if (state && canvas) await renderImage(canvas, context, state, fallback, showOk, showAlert, true, active, pressed, rotation);
 			} finally {
 				unlock();
 			}
@@ -179,7 +181,7 @@
 		canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
 		slot = slot;
 	}
-	$: if ($settings?.rotation != undefined) {
+	$: if (rotation != undefined) {
 		clearAndRedraw();
 	}
 
