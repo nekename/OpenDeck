@@ -219,8 +219,9 @@ If you have already donated, thank you so much for your support!"#,
 			let _ = app.track_event("app_started", None);
 
 			tokio::spawn(async {
+				let mut hidapi = None;
 				loop {
-					elgato::initialise_devices().await;
+					elgato::initialise_devices(&mut hidapi).await;
 					tokio::time::sleep(std::time::Duration::from_secs(10)).await;
 				}
 			});

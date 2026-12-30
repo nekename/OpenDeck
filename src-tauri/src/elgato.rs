@@ -3,7 +3,6 @@ use crate::encoder_layouts::generate_encoder_image;
 use crate::events::inbound;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::LazyLock;
 
 use base64::Engine as _;
@@ -16,7 +15,6 @@ use image::GenericImageView as _;
 use tokio::sync::RwLock;
 
 static ELGATO_DEVICES: LazyLock<RwLock<HashMap<String, AsyncStreamDeck>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
-static HIDAPI: LazyLock<RwLock<Option<Arc<hidapi::HidApi>>>> = LazyLock::new(|| RwLock::new(None));
 
 /// Extract the average colour from an image.
 fn extract_average_colour(img: &image::DynamicImage) -> (u8, u8, u8) {
@@ -247,7 +245,7 @@ async fn init(device: AsyncStreamDeck, device_id: String) {
 }
 
 /// Attempt to initialise all connected devices.
-pub async fn initialise_devices() {
+pub async fn initialise_devices(hidapi: &mut Option<hidapi::HidApi>) {
 	if crate::store::get_settings().value.disableelgato {
 		crate::plugins::DEVICE_NAMESPACES
 			.write()
@@ -258,28 +256,29 @@ pub async fn initialise_devices() {
 		crate::plugins::DEVICE_NAMESPACES.write().await.remove("sd");
 	}
 
-	// Iterate through detected Elgato devices and attempt to register them.
-	let current = HIDAPI.read().await.as_ref().cloned();
-	let hid = match current {
-		Some(arc) => arc,
-		None => match elgato_streamdeck::new_hidapi() {
-			Ok(hid) => {
-				let arc = Arc::new(hid);
-				HIDAPI.write().await.replace(arc.clone());
-				arc
+	// Reuse the HID context on macOS, but refresh its cached device list for hotplug.
+	let hid = match hidapi {
+		Some(hid) => {
+			if let Err(error) = elgato_streamdeck::asynchronous::refresh_device_list_async(hid) {
+				log::warn!("Failed to refresh Elgato device list: {error}");
+				return;
 			}
+			hid
+		}
+		None => match elgato_streamdeck::new_hidapi() {
+			Ok(hid) => hidapi.insert(hid),
 			Err(error) => {
 				log::warn!("Failed to initialise hidapi: {error}");
 				return;
 			}
 		},
 	};
-	for (kind, serial) in elgato_streamdeck::asynchronous::list_devices_async(&hid) {
+	for (kind, serial) in elgato_streamdeck::asynchronous::list_devices_async(hid) {
 		let device_id = format!("sd-{serial}");
 		if ELGATO_DEVICES.read().await.contains_key(&device_id) {
 			continue;
 		}
-		match elgato_streamdeck::AsyncStreamDeck::connect(&hid, kind, &serial) {
+		match elgato_streamdeck::AsyncStreamDeck::connect(hid, kind, &serial) {
 			Ok(device) => {
 				tokio::spawn(init(device, device_id));
 			}
