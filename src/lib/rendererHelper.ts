@@ -184,10 +184,10 @@ export async function renderImage(
 	if (active && slotContext) setTimeout(async () => await invoke("update_image", { context: slotContext, image: canvas.toDataURL("image/jpeg") }), 10);
 }
 
-export async function resizeImage(source: string): Promise<string | undefined> {
+export async function resizeImage(source: string, width: number = 144, height: number = 144): Promise<string | undefined> {
 	const canvas = document.createElement("canvas");
-	canvas.width = 288;
-	canvas.height = 288;
+	canvas.width = width * 2;
+	canvas.height = height * 2;
 	const context = canvas.getContext("2d");
 	if (!context) return;
 
@@ -200,13 +200,14 @@ export async function resizeImage(source: string): Promise<string | undefined> {
 		yOffset = 0;
 	let xScaled = canvas.width,
 		yScaled = canvas.height;
-	if (image.width > image.height) {
-		const ratio = image.height / image.width;
-		yScaled = canvas.height * ratio;
+	// Fit the image within the canvas, preserving its aspect ratio.
+	const imageRatio = image.width / image.height;
+	const canvasRatio = canvas.width / canvas.height;
+	if (imageRatio > canvasRatio) {
+		yScaled = canvas.width / imageRatio;
 		yOffset = (canvas.height - yScaled) / 2;
-	} else if (image.width < image.height) {
-		const ratio = image.width / image.height;
-		xScaled = canvas.width * ratio;
+	} else if (imageRatio < canvasRatio) {
+		xScaled = canvas.height * imageRatio;
 		xOffset = (canvas.width - xScaled) / 2;
 	}
 

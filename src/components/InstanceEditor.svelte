@@ -10,6 +10,9 @@
 
 	export let instance: ActionInstance;
 	export let showEditor: boolean;
+	// Rectangular controllers (e.g. the Neo's infobar) are not square.
+	export let width: number = 144;
+	export let height: number = 144;
 
 	let state: number = 0;
 	let bold: boolean;
@@ -39,7 +42,7 @@
 		reader.onload = async () => {
 			let result = reader.result?.toString();
 			if (result) {
-				let resized = await resizeImage(result);
+				let resized = await resizeImage(result, width, height);
 				if (resized) instance.states[state].image_override = resized;
 				else instance.states[state].image_override = result;
 			}
@@ -59,7 +62,7 @@
 	async function setImageFromPath(path: string) {
 		try {
 			const dataUrl = await invoke<string>("read_image_file", { path });
-			const resized = await resizeImage(dataUrl);
+			const resized = await resizeImage(dataUrl, width, height);
 			if (instance.states[state]) instance.states[state].image_override = resized ?? dataUrl;
 		} catch (error) {
 			console.error("Could not read the dropped image", error);
@@ -93,6 +96,7 @@
 	$: invoke("set_state", { context: instance.context, index: state, state: instance.states[state] });
 
 	let canvas: HTMLCanvasElement;
+	$: previewScale = 128 / Math.max(width, height);
 	$: renderImage(canvas, null, instance.states[state], instance.action.states[state]?.image ?? instance.action.icon, false, false, true, false, false, 0);
 </script>
 
@@ -142,9 +146,9 @@
 				<canvas
 					bind:this={canvas}
 					class="bg-black border border-neutral-600 rounded-xl cursor-pointer"
-					width={144}
-					height={144}
-					style={`transform: scale(${128 / 144}); margin: ${(128 - 144) / 2}px;`}
+					{width}
+					{height}
+					style={`transform: scale(${previewScale}); margin: ${(height * (previewScale - 1)) / 2}px ${(width * (previewScale - 1)) / 2}px;`}
 					aria-label={$t("instance_editor.image.n", { n: state + 1 })}
 				/>
 			</button>
@@ -235,7 +239,7 @@
 				reader.onload = async () => {
 					let result = reader.result?.toString();
 					if (result) {
-						let resized = await resizeImage(result);
+						let resized = await resizeImage(result, width, height);
 						if (resized) instance.states[state].image_override = resized;
 						else instance.states[state].image_override = result;
 					}

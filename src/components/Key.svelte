@@ -262,5 +262,5 @@
 {/if}
 
 {#if slot && showEditor}
-	<InstanceEditor bind:instance={slot} bind:showEditor />
+	<InstanceEditor bind:instance={slot} bind:showEditor {width} {height} />
 {/if}
