@@ -2,6 +2,7 @@ mod device_brightness;
 mod input_simulation;
 mod open_url;
 mod run_command;
+mod sleep;
 mod switch_profile;
 
 use std::sync::{OnceLock, RwLock};
@@ -41,14 +42,16 @@ impl global_events::GlobalEventHandler for GlobalEventHandler {
 		&self,
 		_event: global_events::DeviceDidConnectEvent,
 	) -> OpenActionResult<()> {
-		switch_profile::update_devices().await
+		switch_profile::update_devices().await?;
+		sleep::update_devices().await
 	}
 
 	async fn device_did_disconnect(
 		&self,
 		_event: global_events::DeviceDidDisconnectEvent,
 	) -> OpenActionResult<()> {
-		switch_profile::update_devices().await
+		switch_profile::update_devices().await?;
+		sleep::update_devices().await
 	}
 }
 
@@ -71,6 +74,7 @@ async fn main() -> OpenActionResult<()> {
 	register_action(input_simulation::InputSimulationAction).await;
 	register_action(open_url::OpenUrlAction).await;
 	register_action(run_command::RunCommandAction).await;
+	register_action(sleep::SleepAction).await;
 	register_action(switch_profile::SwitchProfileAction).await;
 
 	run(std::env::args().collect()).await

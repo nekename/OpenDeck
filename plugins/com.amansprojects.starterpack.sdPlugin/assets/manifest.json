@@ -78,6 +78,16 @@
 			"Tooltip": "Change the device brightness",
 			"UUID": "com.amansprojects.starterpack.devicebrightness",
 			"PropertyInspectorPath": "propertyInspector/deviceBrightness.html"
+		},
+		{
+			"Icon": "icons/sleep",
+			"Name": "Sleep",
+			"States": [{ "Image": "actionDefaultImage" }],
+			"Controllers": ["Keypad"],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Put a device to sleep until its next input",
+			"UUID": "com.amansprojects.starterpack.sleep",
+			"PropertyInspectorPath": "propertyInspector/sleep.html"
 		}
 	]
 }
