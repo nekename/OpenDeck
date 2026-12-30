@@ -78,6 +78,25 @@
 			"Tooltip": "Change the device brightness",
 			"UUID": "com.amansprojects.starterpack.devicebrightness",
 			"PropertyInspectorPath": "propertyInspector/deviceBrightness.html"
+		},
+		{
+			"Icon": "icons/text",
+			"Name": "Text",
+			"States": [{ "Image": "icons/blank" }],
+			"Controllers": ["Infobar"],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Display text on the infobar",
+			"UUID": "com.amansprojects.starterpack.text"
+		},
+		{
+			"Icon": "icons/image",
+			"Name": "Image",
+			"States": [{ "Image": "icons/blank", "ShowTitle": false }],
+			"Controllers": ["Infobar"],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Display an image on the infobar",
+			"UUID": "com.amansprojects.starterpack.image",
+			"PropertyInspectorPath": "propertyInspector/image.html"
 		}
 	]
 }

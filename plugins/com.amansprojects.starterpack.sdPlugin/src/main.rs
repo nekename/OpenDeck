@@ -1,4 +1,5 @@
 mod device_brightness;
+mod infobar;
 mod input_simulation;
 mod open_url;
 mod run_command;
@@ -68,6 +69,8 @@ async fn main() -> OpenActionResult<()> {
 
 	global_events::set_global_event_handler(&GlobalEventHandler);
 	register_action(device_brightness::DeviceBrightnessAction).await;
+	register_action(infobar::ImageAction).await;
+	register_action(infobar::TextAction).await;
 	register_action(input_simulation::InputSimulationAction).await;
 	register_action(open_url::OpenUrlAction).await;
 	register_action(run_command::RunCommandAction).await;

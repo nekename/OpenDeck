@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<script>
+			let setImage = () => {};
+			let setSettings = () => {};
+
+			// The dimensions of the Stream Deck Neo's infobar, doubled for sharpness.
+			const WIDTH = 496;
+			const HEIGHT = 116;
+
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+				const websocket = new WebSocket("ws://127.0.0.1:" + inPort);
+				inActionInfo = JSON.parse(inActionInfo);
+				websocket.onopen = () => {
+					websocket.send(
+						JSON.stringify({
+							event: inRegisterEvent,
+							uuid: inPropertyInspectorUUID,
+						}),
+					);
+				};
+
+				setImage = (image) => {
+					websocket.send(
+						JSON.stringify({
+							event: "sendToPlugin",
+							context: inActionInfo.context,
+							payload: { image },
+						}),
+					);
+				};
+				setSettings = (settings) => {
+					saved = settings;
+					websocket.send(
+						JSON.stringify({
+							event: "setSettings",
+							context: inActionInfo.context,
+							payload: settings,
+						}),
+					);
+				};
+
+				saved = inActionInfo.payload.settings;
+				restore();
+			}
+
+			// The image being positioned, and its offset from the centre of the infobar in canvas pixels.
+			let image = null;
+			let offsetX = 0;
+			let offsetY = 0;
+			// The source image and its position as last applied, so that it can be adjusted again later.
+			let saved = {};
+
+			function edit(source, zoom, x, y) {
+				const loaded = new Image();
+				loaded.onload = () => {
+					image = loaded;
+					offsetX = x;
+					offsetY = y;
+					document.getElementById("zoom").value = zoom;
+					document.getElementById("editor").style.display = "block";
+					draw();
+				};
+				loaded.src = source;
+			}
+
+			function restore() {
+				if (saved.source) {
+					edit(saved.source, saved.zoom ?? 100, saved.offsetX ?? 0, saved.offsetY ?? 0);
+				} else {
+					image = null;
+					document.getElementById("editor").style.display = "none";
+				}
+			}
+
+			function draw() {
+				const canvas = document.getElementById("preview");
+				const context = canvas.getContext("2d");
+				context.clearRect(0, 0, WIDTH, HEIGHT);
+				if (!image) return;
+				// At 100% zoom, the image fits within the infobar, preserving its aspect ratio.
+				const scale = Math.min(WIDTH / image.width, HEIGHT / image.height) * (document.getElementById("zoom").value / 100);
+				const width = image.width * scale;
+				const height = image.height * scale;
+				context.imageSmoothingQuality = "high";
+				context.drawImage(image, (WIDTH - width) / 2 + offsetX, (HEIGHT - height) / 2 + offsetY, width, height);
+			}
+
+			function chooseImage(input) {
+				if (!input.files || input.files.length == 0) return;
+				const reader = new FileReader();
+				reader.onload = () => {
+					const loaded = new Image();
+					loaded.onload = () => {
+						// Shrink large images so that the copy saved in the settings stays small, keeping enough detail to fill the infobar.
+						const scale = Math.min(1, Math.max(WIDTH / loaded.width, HEIGHT / loaded.height));
+						const canvas = document.createElement("canvas");
+						canvas.width = Math.round(loaded.width * scale);
+						canvas.height = Math.round(loaded.height * scale);
+						const context = canvas.getContext("2d");
+						context.imageSmoothingQuality = "high";
+						context.drawImage(loaded, 0, 0, canvas.width, canvas.height);
+						edit(canvas.toDataURL(), 100, 0, 0);
+					};
+					loaded.src = reader.result;
+				};
+				reader.readAsDataURL(input.files[0]);
+				input.value = "";
+			}
+
+			function zoom(delta) {
+				const slider = document.getElementById("zoom");
+				slider.value = parseInt(slider.value) + delta;
+				draw();
+			}
+
+			function apply() {
+				if (!image) return;
+				setImage(document.getElementById("preview").toDataURL());
+				setSettings({ source: image.src, zoom: parseInt(document.getElementById("zoom").value), offsetX, offsetY });
+			}
+
+			function remove() {
+				setImage(null);
+				setSettings({});
+				restore();
+			}
+
+			window.addEventListener("DOMContentLoaded", () => {
+				const canvas = document.getElementById("preview");
+				let last = null;
+				canvas.addEventListener("pointerdown", (event) => {
+					last = { x: event.clientX, y: event.clientY };
+					canvas.setPointerCapture(event.pointerId);
+				});
+				canvas.addEventListener("pointermove", (event) => {
+					if (!last) return;
+					// Convert from CSS pixels to canvas pixels.
+					const ratio = WIDTH / canvas.getBoundingClientRect().width;
+					offsetX += (event.clientX - last.x) * ratio;
+					offsetY += (event.clientY - last.y) * ratio;
+					last = { x: event.clientX, y: event.clientY };
+					draw();
+				});
+				canvas.addEventListener("pointerup", () => (last = null));
+				canvas.addEventListener("pointercancel", () => (last = null));
+				canvas.addEventListener("wheel", (event) => {
+					event.preventDefault();
+					zoom(event.deltaY < 0 ? 5 : -5);
+				});
+			});
+		</script>
+		<link rel="stylesheet" href="sdpi.css" />
+		<style>
+			#preview {
+				display: block;
+				width: 248px;
+				height: 58px;
+				background: black;
+				border: 1pt solid var(--sdpi-buttonbordercolor);
+				border-radius: 4px;
+				cursor: move;
+				touch-action: none;
+			}
+		</style>
+	</head>
+	<body>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Image</div>
+			<button class="sdpi-item-value" onclick="document.getElementById('file').click()">Choose image</button>
+			<button class="sdpi-item-value" onclick="remove()">Remove image</button>
+			<input id="file" type="file" accept="image/*" onchange="chooseImage(this)" style="display: none" />
+		</div>
+		<div id="editor" style="display: none">
+			<div class="sdpi-item" type="canvas">
+				<div class="sdpi-item-label">Position</div>
+				<div class="sdpi-item-value">
+					<canvas id="preview" width="496" height="116" title="Drag to move, scroll to zoom"></canvas>
+				</div>
+			</div>
+			<div class="sdpi-item">
+				<div class="sdpi-item-label">Zoom</div>
+				<input id="zoom" oninput="draw()" type="range" min="25" max="400" value="100" />
+				<button class="sdpi-item-value" onclick="apply()">Apply</button>
+				<button class="sdpi-item-value" onclick="restore()">Reset</button>
+			</div>
+		</div>
+	</body>
+</html>
