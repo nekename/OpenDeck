@@ -153,7 +153,7 @@
 	// Canvas resolution defaults to a square `size`, but rectangular controllers (e.g. the Neo's infobar) can override this.
 	export let width: number = size;
 	export let height: number = size;
-	// Only redraw when the rotation changes, not on every settings change.
+	// Only redraw when the rotation changes.
 	$: rotation = $settings?.rotation;
 	$: (async () => {
 		const sl = structuredClone(slot);
