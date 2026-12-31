@@ -1,4 +1,8 @@
 {
+	"accounts.add": "계정 추가",
+	"accounts.button": "사용자 계정",
+	"accounts.not.linked": "아직 계정이 연결되지 않았습니다.",
+	"accounts.remove": "계정 삭제",
 	"action_list.hint": "방향키로 카테고리 안의 액션 사이를 이동합니다.",
 	"action_list.search_placeholder": "액션 검색",
 	"device_selector.choose_device": "장치를 선택하세요...",

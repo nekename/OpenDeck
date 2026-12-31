@@ -1,4 +1,8 @@
 {
+	"accounts.add": "Account hinzufügen",
+	"accounts.button": "Benutzerkonten",
+	"accounts.not.linked": "Noch kein Account verknüpft.",
+	"accounts.remove": "Account entfernen",
 	"action_list.hint": "Verwende die Pfeiltasten, um zwischen Aktionen innerhalb einer Kategorie zu navigieren.",
 	"action_list.search_placeholder": "Durchsuche Aktionen",
 	"device_selector.choose_device": "Wähle ein Gerät...",

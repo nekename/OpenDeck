@@ -162,6 +162,76 @@ input[type="color"] {
 .plugin-readme .markdown-alert-warning > .markdown-alert-title {
 	color: #c69026;
 }
+button {
+	padding: 0.5px;
+	cursor: pointer;
+	border: 0px solid transparent;
+}
+button.selected {
+	border-right-width: 8px;
+	border-left-width: 8px;
+	border-top-width: 8px;
+	@apply bg-neutral-800;
+}
+
+main {
+	height: 96%;
+	min-width: 100%;
+	font-size: 1rem;
+	padding: 1rem;
+	@apply bg-neutral-800;
+}
+
+th, td {
+	padding: 0.5em;
+}
+
+td:nth-child(3),
+td:nth-child(4) {
+	font-family: monospace;
+}
+
+button-container {
+	display: flex;
+	align-items: bottom;
+	justify-content: bottom;
+}
+
 .plugin-readme .markdown-alert-caution > .markdown-alert-title {
 	color: #e5534b;
+}
+
+button {
+	padding: 0.5px;
+	cursor: pointer;
+	border: 0px solid transparent;
+}
+button.selected {
+	border-right-width: 8px;
+	border-left-width: 8px;
+	border-top-width: 8px;
+	@apply bg-neutral-800;
+}
+
+main {
+	height: 96%;
+	min-width: 100%;
+	font-size: 1rem;
+	padding: 1rem;
+	@apply bg-neutral-800;
+}
+
+th, td {
+	padding: 0.5em;
+}
+
+td:nth-child(3),
+td:nth-child(4) {
+	font-family: monospace;
+}
+
+button-container {
+	display: flex;
+	align-items: bottom;
+	justify-content: bottom;
 }

@@ -21,7 +21,7 @@
 {#if show}
 	<div
 		bind:this={popupEl}
-		class="absolute top-0 left-0 m-2 p-4 w-[calc(100%-1rem)] h-[calc(100%-1rem)] bg-neutral-800 border border-neutral-700 rounded-lg z-30"
+		class="absolute top-0 left-0 m-2 p-4 w-[calc(100%-1rem)] h-[calc(100%-1rem)] bg-neutral-900 border border-neutral-700 rounded-lg overflow-auto z-30"
 		class:flex={$$slots.header || $$slots.footer}
 		class:flex-col={$$slots.header || $$slots.footer}
 		class:overflow-auto={!$$slots.header && !$$slots.footer}

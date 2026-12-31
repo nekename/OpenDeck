@@ -5,7 +5,6 @@
 	import Heart from "phosphor-svelte/lib/Heart";
 	import Scroll from "phosphor-svelte/lib/Scroll";
 	import Star from "phosphor-svelte/lib/Star";
-	import Popup from "./Popup.svelte";
 	import Tooltip from "./Tooltip.svelte";
 
 	import { t } from "$lib/i18n";
@@ -15,6 +14,7 @@
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
 	import { message } from "@tauri-apps/plugin-dialog";
+
 
 	let showPopup: boolean;
 	let buildInfo: string;
@@ -50,24 +50,9 @@
 	}
 </script>
 
-<button
-	class="px-3 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-	on:click={() => (showPopup = true)}
->
-	{$t("settings.button")}
-</button>
+<div>
 
-<svelte:window
-	on:keydown={(event) => {
-		if (event.key == "Escape") showPopup = false;
-	}}
-/>
-
-<Popup show={showPopup} label={$t("settings.button")}>
-	<svelte:fragment slot="header">
-		<button class="mr-2 my-1 float-right text-xl text-neutral-300" on:click={() => (showPopup = false)} aria-label={$t("settings.close")}>✕</button>
 		<h2 class="m-2 font-semibold text-xl text-neutral-300">{$t("settings.button")}</h2>
-	</svelte:fragment>
 
 	{#if $settings}
 		<div class="flex flex-row items-center mx-2 mb-2 space-x-2">
@@ -209,20 +194,4 @@
 			{@html buildInfo}
 		</span>
 	</div>
-
-	<svelte:fragment slot="footer">
-		<div class="flex flex-row items-center mt-4 text-sm text-neutral-400">
-			<span class="mr-1">
-				{$t("settings.footer.1")}
-				<button on:click={() => invoke("open_url", { url: "https://github.com/nekename/OpenDeck" })} class="underline">{$t("settings.footer.2")}</button>
-			</span>
-			<Star weight="fill" fill="yellow" />
-			<span class="mx-1">
-				{$t("settings.footer.3")}
-				<button on:click={() => invoke("open_url", { url: "https://github.com/sponsors/nekename" })} class="underline">{$t("settings.footer.4")}</button>
-			</span>
-			<Heart weight="fill" fill="fuchsia" />
-			<span class="ml-1">{$t("settings.footer.5")}</span>
-		</div>
-	</svelte:fragment>
-</Popup>
+</div>

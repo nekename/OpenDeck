@@ -3772,6 +3772,8 @@ dependencies = [
  "tiny_http",
  "tokio",
  "tokio-tungstenite",
+ "twitch_api",
+ "twitch_oauth_token",
  "urlencoding",
  "webkit2gtk",
  "windows-sys 0.61.2",
@@ -6790,6 +6792,52 @@ dependencies = [
  "sha1",
  "thiserror 2.0.24",
  "utf-8",
+]
+
+[[package]]
+name = "twitch_api"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "758fa65710ccb4643ba36ee31115d978df06fe4f232b407e4b09582a98227ac6"
+dependencies = [
+ "aliri_braid",
+ "displaydoc",
+ "http",
+ "once_cell",
+ "serde",
+ "serde_derive",
+ "thiserror 1.0.69",
+ "tower 0.4.13",
+ "twitch_types",
+ "url",
+ "version_check",
+]
+
+[[package]]
+name = "twitch_oauth_token"
+version = "4.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f84195aee173c8ad4fa8a8dd1c58ffffc0536b85d4748f21f622450ed779d51f"
+dependencies = [
+ "asknothingx2-util",
+ "chrono",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "twitch_types"
+version = "0.4.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d8b75df4242373a919149324dff95f85b8c572adec6c00c8a315f4169eb1a29"
+dependencies = [
+ "serde",
+ "serde_derive",
 ]
 
 [[package]]
