@@ -14,6 +14,8 @@
 	import PluginManager from "../components/PluginManager.svelte";
 	import ProfileManager from "../components/ProfileManager.svelte";
 	import PropertyInspectorView from "../components/PropertyInspectorView.svelte";
+	import AccountsView from "../components/AccountsView.svelte";
+	import SettingsConfig from "../components/SettingsConfig.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
 
 	let devices: { [id: string]: DeviceInfo } = {};
@@ -39,7 +41,7 @@
 
 			<div class="flex flex-row items-center space-x-2" class:mr-4={Object.keys(devices).length > 0}>
 				<PluginManager />
-				<SettingsView />
+				<SettingsConfig />
 			</div>
 		</nav>
 

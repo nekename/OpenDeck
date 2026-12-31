@@ -1,4 +1,8 @@
 {
+	"accounts.add": "Додати обліковий запис",
+	"accounts.button": "Облікові записи користувачів",
+	"accounts.not.linked": "Обліковий запис ще не прив’язано.",
+	"accounts.remove": "Видалити обліковий запис",
 	"action_list.hint": "Використовуйте клавіші зі стрілками для навігації між діями у категорії.",
 	"action_list.search_placeholder": "Пошук дій",
 	"device_selector.choose_device": "Виберіть пристрій...",

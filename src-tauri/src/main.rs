@@ -11,6 +11,7 @@ mod power_events;
 mod shared;
 mod store;
 mod zip_extract;
+mod accounts;
 
 mod built_info {
 	include!(concat!(env!("OUT_DIR"), "/built.rs"));
@@ -111,6 +112,9 @@ async fn main() {
 			frontend::settings::get_build_info,
 			frontend::settings::backup_config_directory,
 			frontend::settings::restore_config_directory,
+			accounts::get_accounts,
+			accounts::add_twitch_account,
+			accounts::remove_account,
 		])
 		.setup(|app| {
 			APP_HANDLE.set(app.handle().clone()).unwrap();
@@ -235,6 +239,9 @@ If you have already donated, thank you so much for your support!"#,
 			});
 
 			plugins::initialise_plugins();
+			tokio::spawn(async {
+				let _ = accounts::sync_twitch_global_settings(None).await;
+			});
 			application_watcher::init_application_watcher();
 			device_sleep::init_device_sleep();
 			power_events::init_power_events();

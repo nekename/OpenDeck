@@ -53,6 +53,8 @@ semver = "1.0"
 path-slash = "0.2"
 fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs", rev = "c4c45d503ea115a839aae718d02f79e7c7f0f673" }
 font-loader = "0.11"
+twitch_api = "0.7.2"
+twitch_oauth_token = "4.4.0"
 chrono = "0.4"
 psp = { git = "https://github.com/pewsheen/psp", rev = "d2936425122e26822a2c126e958ca966cac82b3c" }
 

@@ -1,4 +1,8 @@
 {
+	"accounts.add": "Adicionar conta",
+	"accounts.button": "Contas de usuário",
+	"accounts.not.linked": "Ainda nenhuma conta vinculada.",
+	"accounts.remove": "Remover conta",
 	"action_list.hint": "Use as setas para navegar entre as ações de uma categoria.",
 	"action_list.search_placeholder": "Procurar ações",
 	"device_selector.choose_device": "Escolher um dispositivo...",

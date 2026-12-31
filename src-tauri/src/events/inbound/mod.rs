@@ -68,6 +68,7 @@ pub enum InboundEventType {
 	SendToPlugin(ContextAndPayloadEvent<serde_json::Value>),
 	SwitchProfile(misc::SwitchProfileEvent),
 	DeviceBrightness(misc::DeviceBrightnessEvent),
+	AddAccount(ContextEvent<String>),
 }
 
 pub async fn process_incoming_message(data: Result<Message, Error>, uuid: &str, skip_auth: bool) {
@@ -166,6 +167,7 @@ pub async fn process_incoming_message(data: Result<Message, Error>, uuid: &str, 
 			InboundEventType::SendToPlugin(_) => Ok(()),
 			InboundEventType::SwitchProfile(event) => misc::switch_profile(event).await,
 			InboundEventType::DeviceBrightness(event) => misc::device_brightness(event).await,
+			InboundEventType::AddAccount(_) => Ok(()),
 		} && !error.to_string().contains("closed connection")
 		{
 			warn!("Failed to process incoming event from plugin: {}", error);
@@ -189,6 +191,7 @@ pub async fn process_incoming_message_pi(data: Result<Message, Error>, uuid: &st
 			InboundEventType::SetGlobalSettings(event) => Some(event.context.clone()),
 			InboundEventType::GetGlobalSettings(event) => Some(event.context.clone()),
 			InboundEventType::SendToPlugin(event) => Some(event.context.to_string()),
+			InboundEventType::AddAccount(event) => Some(event.context.to_string()),
 			_ => None,
 		} && context != uuid
 		{
@@ -203,6 +206,7 @@ pub async fn process_incoming_message_pi(data: Result<Message, Error>, uuid: &st
 			InboundEventType::OpenUrl(event) => misc::open_url(event).await,
 			InboundEventType::LogMessage(event) => misc::log_message(None, event).await,
 			InboundEventType::SendToPlugin(event) => property_inspector::send_to_plugin(event).await,
+			InboundEventType::AddAccount(event) => crate::accounts::handle_pi_add_account(event).await,
 			_ => Ok(()),
 		} && !error.to_string().contains("closed connection")
 		{

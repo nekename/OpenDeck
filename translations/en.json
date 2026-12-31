@@ -1,4 +1,8 @@
 {
+	"accounts.add": "Add Account",
+	"accounts.button": "Accounts",
+	"accounts.not.linked": "No Account linked",
+	"accounts.remove": "Remove Account",
 	"action_list.hint": "Use arrow keys to navigate between actions within a category.",
 	"action_list.search_placeholder": "Search actions",
 	"device_selector.choose_device": "Choose a device...",

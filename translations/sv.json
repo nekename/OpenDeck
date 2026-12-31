@@ -1,4 +1,8 @@
 {
+	"accounts.add": "Lägg till konto",
+	"accounts.button": "Användarkonton",
+	"accounts.not.linked": "Inget konto länkat ännu.",
+	"accounts.remove": "Ta bort konto",
 	"action_list.hint": "Använd piltangenterna för att navigera mellan åtgärder inom en kategori.",
 	"action_list.search_placeholder": "Sök åtgärder",
 	"device_selector.choose_device": "Välj en enhet...",
