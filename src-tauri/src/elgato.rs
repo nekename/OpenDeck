@@ -246,6 +246,19 @@ async fn init(device: AsyncStreamDeck, device_id: String) {
 		.unwrap();
 }
 
+/// Disable the firmware's own sleep timer.
+fn disable_firmware_sleep(hid: &hidapi::HidApi, kind: Kind, serial: &str) -> Result<(), hidapi::HidError> {
+	let command = match kind {
+		// Unsupported
+		Kind::Original | Kind::Pedal => return Ok(()),
+		Kind::Mini | Kind::MiniMk2 | Kind::MiniDiscord | Kind::MiniMk2Module => [0x0B, 0xA2],
+		_ => [0x03, 0x0D],
+	};
+	let mut report = [0u8; 32];
+	report[..command.len()].copy_from_slice(&command);
+	hid.open_serial(kind.vendor_id(), kind.product_id(), serial)?.send_feature_report(&report)
+}
+
 /// Attempt to initialise all connected devices.
 pub async fn initialise_devices() {
 	if crate::store::get_settings().value.disableelgato {
@@ -278,6 +291,9 @@ pub async fn initialise_devices() {
 		let device_id = format!("sd-{serial}");
 		if ELGATO_DEVICES.read().await.contains_key(&device_id) {
 			continue;
+		}
+		if let Err(error) = tokio::task::block_in_place(|| disable_firmware_sleep(&hid, kind, &serial)) {
+			log::warn!("Failed to disable firmware sleep on Elgato device: {error}");
 		}
 		match elgato_streamdeck::AsyncStreamDeck::connect(&hid, kind, &serial) {
 			Ok(device) => {
